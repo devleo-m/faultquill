@@ -25,7 +25,7 @@ export default function App() {
     <main className="shell">
       <header className="brand">
         <img src={logo} alt="FaultQuill" width="248" />
-        <span className="stage">Workspace · FQ-005</span>
+        <span className="stage">Workspace · FQ-008</span>
       </header>
       <Workspace />
       <section className="panel" aria-labelledby="heading">

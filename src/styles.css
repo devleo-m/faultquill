@@ -251,3 +251,16 @@ button.secondary {
   border: 1px solid #62596f;
   border-radius: 8px;
 }
+
+.inline-evidence {
+  display: grid;
+  gap: 8px;
+}
+.inline-evidence h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.inline-evidence .review-preview img {
+  max-height: 60vh;
+  object-fit: contain;
+}

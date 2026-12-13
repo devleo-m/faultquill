@@ -28,7 +28,14 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.png"]
+    "active": true,
+    "targets": ["deb"],
+    "icon": ["icons/icon.png"],
+    "shortDescription": "Local desktop QA evidence and Markdown reports",
+    "linux": {
+      "deb": {
+        "depends": ["flameshot", "xdg-utils"]
+      }
+    }
   }
 }

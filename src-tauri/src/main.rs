@@ -1,4 +1,5 @@
 mod capture;
+mod shortcut;
 mod workspace;
 
 use serde::Serialize;
@@ -392,7 +393,25 @@ async fn open_session_folder(
     .map_err(|_| "File manager task failed".to_string())?
 }
 
+#[tauri::command]
+fn shortcut_status(state: State<'_, shortcut::Status>) -> CommandResult<()> {
+    state.inner().0.clone()
+}
+
 fn main() {
+    // A shortcut invocation must never start a second WebView or open the store.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--capture")) {
+        if args.next().is_some() {
+            eprintln!("Usage: faultquill --capture");
+            std::process::exit(2);
+        }
+        if let Err(error) = shortcut::request() {
+            eprintln!("FaultQuill: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -401,6 +420,14 @@ fn main() {
             app.manage(Mutex::new(store));
             app.manage(CaptureGate::new(()));
             app.manage(CaptureControl::default());
+            // Manual capture remains available if the desktop runtime is unsuitable.
+            let status = shortcut::start(app.handle().clone());
+            if status.is_err() {
+                eprintln!(
+                    "FaultQuill: global shortcut unavailable; manual capture remains enabled"
+                );
+            }
+            app.manage(shortcut::Status(status));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -420,7 +447,8 @@ fn main() {
             review_session,
             regenerate_report,
             evidence_preview,
-            open_session_folder
+            open_session_folder,
+            shortcut_status
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill desktop application");

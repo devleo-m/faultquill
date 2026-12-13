@@ -18,6 +18,8 @@ import {
 } from "./native";
 import FindingForm from "./FindingForm";
 import SessionReview from "./SessionReview";
+import InlineEvidence from "./InlineEvidence";
+import { listenCaptureShortcut, shortcutStatus } from "./shortcutNative";
 import { useDraftAutosave } from "./useDraftAutosave";
 
 function message(error: unknown): string {
@@ -48,6 +50,10 @@ export default function Workspace() {
   const [capturing, setCapturing] = useState(false);
   const [cancelRequested, setCancelRequested] = useState(false);
   const [closeWarning, setCloseWarning] = useState("");
+  const [shortcutMessage, setShortcutMessage] = useState(
+    "Checking desktop shortcut…",
+  );
+  const shortcutHandler = useRef<() => void>(() => undefined);
   const {
     schedule,
     flush,
@@ -144,6 +150,72 @@ export default function Workspace() {
     }
   }
 
+  function requestCapture(fromShortcut = false) {
+    // Both entry points use the same serialized mutation and autosave flush.
+    if (inFlight.current || busy) return;
+    if (
+      !active ||
+      !capture ||
+      stale ||
+      readOnly ||
+      confirm ||
+      editingRef.current ||
+      deleteConfirm ||
+      capture.draft_count >= 8
+    ) {
+      if (fromShortcut)
+        setError(
+          "Shortcut ignored: start an active session and finish any pending operation or recovery first (maximum eight images per draft).",
+        );
+      return;
+    }
+    void run(async () => {
+      setCapturing(true);
+      setCancelRequested(false);
+      try {
+        const snapshot = await captureEvidence(active.id);
+        if (snapshot !== null) setData(snapshot);
+      } finally {
+        setCapturing(false);
+        setCancelRequested(false);
+      }
+    }, true);
+  }
+
+  // One stable subscription; refresh its callback with committed React state.
+  useEffect(() => {
+    shortcutHandler.current = () => requestCapture(true);
+  });
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    listenCaptureShortcut(() => {
+      if (live) shortcutHandler.current();
+    })
+      .then(async (stop) => {
+        if (!live) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+        await shortcutStatus();
+        if (live)
+          setShortcutMessage(
+            "Desktop shortcut listener ready. Configure your Ubuntu shortcut to run faultquill --capture.",
+          );
+      })
+      .catch(() => {
+        if (live)
+          setShortcutMessage(
+            "Desktop shortcut unavailable. Use the Capture screenshot button or restart after checking your Ubuntu runtime.",
+          );
+      });
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, []);
+
   function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (editingRef.current || deleteConfirm) return;
@@ -234,6 +306,7 @@ export default function Workspace() {
       </div>
       {error && <p role="alert">{error}</p>}
       {closeWarning && <p role="status">{closeWarning}</p>}
+      <p className="muted">{shortcutMessage}</p>
       {readOnly && (
         <div role="alert">
           <strong>
@@ -291,19 +364,7 @@ export default function Workspace() {
                   !capture ||
                   capture.draft_count >= 8
                 }
-                onClick={() =>
-                  void run(async () => {
-                    setCapturing(true);
-                    setCancelRequested(false);
-                    try {
-                      const snapshot = await captureEvidence(active.id);
-                      if (snapshot !== null) setData(snapshot);
-                    } finally {
-                      setCapturing(false);
-                      setCancelRequested(false);
-                    }
-                  }, true)
-                }
+                onClick={() => requestCapture()}
               >
                 {hasDraft ? "Add screenshot" : "Capture screenshot"}
               </button>
@@ -331,6 +392,18 @@ export default function Workspace() {
                 >
                   {cancelRequested ? "Cancelling…" : "Cancel capture"}
                 </button>
+              )}
+              {hasDraft && capture?.draft_id && (
+                <InlineEvidence
+                  key={`draft:${active.id}:${capture.draft_id}:${capture.draft_count}`}
+                  projectId={active.project_id}
+                  sessionId={active.id}
+                  draftId={capture.draft_id}
+                  findingId={null}
+                  count={capture.draft_count}
+                  disabled={busy || stale || readOnly || confirm}
+                  run={run}
+                />
               )}
               {hasDraft && capture && (
                 <FindingForm
@@ -397,6 +470,18 @@ export default function Workspace() {
                 <p className="muted">
                   Save or discard the pending finding before finalizing.
                 </p>
+              )}
+              {!hasDraft && editing && (
+                <InlineEvidence
+                  key={`preview:${active.id}:${editing.id}`}
+                  projectId={active.project_id}
+                  sessionId={active.id}
+                  draftId={null}
+                  findingId={editing.id}
+                  count={editing.evidence_count}
+                  disabled={busy || stale || readOnly || confirm}
+                  run={run}
+                />
               )}
               {!hasDraft && editing && (
                 <FindingForm
@@ -621,11 +706,13 @@ export default function Workspace() {
               )}
             </form>
           )}
-          <SessionReview
-            data={data}
-            disabled={busy || stale || confirm || !!editing || !!deleteConfirm}
-            run={run}
-          />
+          {!hasDraft && !editing && (
+            <SessionReview
+              data={data}
+              disabled={busy || stale || confirm || !!deleteConfirm}
+              run={run}
+            />
+          )}
           <div className="workspace-history">
             <h2>Session history</h2>
             {data.sessions.length === 0 ? (

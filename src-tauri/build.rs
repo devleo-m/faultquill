@@ -18,6 +18,7 @@ fn main() {
             "regenerate_report",
             "evidence_preview",
             "open_session_folder",
+            "shortcut_status",
         ]),
     ))
     .expect("failed to configure FaultQuill build");
