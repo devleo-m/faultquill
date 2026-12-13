@@ -1,0 +1,89 @@
+# FaultQuill
+
+**Capture. Annotate. Report.**
+
+FaultQuill is a local-first desktop quality assurance tool for developers who need to turn manual testing sessions into actionable, visual reports. It is designed to work across desktop applications, not only websites, and to produce portable evidence for human reviewers and coding agents.
+
+> Project status: planning. The first supported environment will be the maintainer's Ubuntu workstation. No working application, performance benchmark, or supported release is claimed yet.
+
+## Why FaultQuill?
+
+Testing an application should not require repeatedly switching between screenshot tools, image editors, text editors, and file managers. FaultQuill aims to keep that workflow in one place: capture a problem, annotate it, describe it, save it, and resume testing.
+
+The initial purpose is to accelerate manual QA for Raycode and CopperLid. It is a small supporting tool, not a replacement for automated tests, an issue tracker, or a full test management platform.
+
+## Intended workflow
+
+1. Select a project and start a QA session (optionally naming a task or build).
+2. Minimize FaultQuill and use the application under test as usual.
+3. Trigger an on-demand screen capture with a desktop-wide shortcut or capture command.
+4. Select and annotate the relevant region using the chosen capture tool.
+5. Enter a description of the problem or requested improvement. Add optional severity and expected behavior.
+6. Save the finding and immediately resume testing.
+7. Repeat, then finish the session and open the generated Markdown report and its image directory.
+
+No browser extension or modification of the application under test is required. Screen capture remains subject to operating system permissions and protected content restrictions.
+
+## MVP scope
+
+- Ubuntu on the maintainer's workstation; desktop applications and browser windows.
+- Local projects, one active session at a time, and session recovery after restart.
+- On-demand region capture, annotations, and a short finding form.
+- One or more PNG evidence files per finding, with a description required before committing it.
+- Automatic persistence and regeneration of a Markdown report with relative image links.
+- Review, edit, delete, finalize, and reopen the session directory.
+- A desktop launcher, capture shortcut, and local installation instructions.
+- Offline operation, with no accounts, telemetry, AI API, cloud service, or database.
+
+PDF, ODT, Windows, macOS, cloud synchronization, native issue-tracker integrations, automatic screen recording, and a custom annotation engine are outside the first release.
+
+## Technical direction
+
+| Area | Direction |
+| --- | --- |
+| Application | Rust core; Tauri 2 desktop shell, subject to local validation |
+| UI | React, TypeScript, Vite |
+| Capture | Evaluate Snipflag for reuse; independent Flameshot CLI adapter as fallback |
+| Persistence | Versioned JSON metadata, PNG evidence, local filesystem |
+| Reporting | Deterministic Markdown generated from canonical session data |
+| Quality | Rust and frontend tests, Linux GitHub Actions CI, manual Ubuntu acceptance tests |
+| Distribution | Local Ubuntu build/package first; controlled GitHub release pipeline later |
+
+The capture strategy and exact toolchain versions will be selected after a proof of concept. Reuse existing software where appropriate; retain its license notices and avoid unnecessary forks or dependencies.
+
+## Report layout (example)
+
+```text
+raycode/
+  2026-12-13-dashboard-review-a1b2/
+    REPORT.md
+    session.json
+    findings/
+      FQ-001/
+        finding.json
+        evidence-01.png
+      FQ-002/
+        finding.json
+        evidence-01.png
+```
+
+Reports remain on the machine. Keep their directories together when sharing with a reviewer; Markdown links do not embed the image bytes. Only share evidence that is authorized and reviewed for sensitive information.
+
+## Visual identity
+
+The approved identity is FaultQuill: a quill combined with capture-frame corners. The Obsidian palette uses `#18171C` (60%, dominant), `#35313F` (30%, secondary), and `#A78BFA` (10%, accent). Neutral foreground colors and accessible light-theme variants are allowed. SVG assets should support transparent light and dark variants and a standalone icon.
+
+## Development
+
+Implementation has not started. Setup, runnable commands, locked dependency versions, installation steps and test instructions will be added with the application foundation. The initial roadmap is the source of task ordering.
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](ROADMAP.md)
+
+### Contribution workflow
+
+The default integration branch is `development`. Task branches originate from `development` and target it in pull requests. The stable branch is `main` (or the existing default branch if already established). Only reviewed, accepted releases are promoted to the stable branch. Conventional Commits are used. The maintainer performs all Git mutations and accepts pull requests.
+
+## License
+
+MIT is proposed for FaultQuill's original code; the maintainer must confirm the license and copyright holder before public distribution. Third-party components remain subject to their own licenses. A separate `LICENSE` file and required notices will be added before distribution.
