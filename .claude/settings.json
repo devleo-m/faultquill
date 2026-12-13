@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rustup *)",
+      "Bash(cargo fmt *)",
+      "Bash(cargo clippy *)",
+      "Bash(cargo test *)",
+      "Bash(cargo build *)",
+      "Bash(cargo generate-lockfile *)",
+      "Bash(cargo check *)",
+      "Bash(pkg-config *)",
+      "Bash(dpkg -l *)",
+      "Bash(dpkg -s *)",
+      "Bash(pnpm install *)",
+      "Bash(pnpm format *)",
+      "Bash(pnpm format:check *)",
+      "Bash(pnpm lint *)",
+      "Bash(pnpm typecheck)",
+      "Bash(pnpm test)",
+      "Bash(pnpm check)",
+      "Bash(pnpm build)",
+      "Bash(pnpm tauri *)",
+      "Bash(source ~/.nvm/nvm.sh *)"
+    ]
+  }
+}
