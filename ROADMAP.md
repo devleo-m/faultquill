@@ -107,3 +107,4 @@ PDF, ODT/LibreOffice, ZIP export if needed, Windows/macOS, further Linux distrib
 ## Delivery rules
 
 Each task delivery must contain scope, full files or explicit removals, manual commands, tests and expected results, a Conventional Commit, source and target branches, PR title/body and actual or clearly labeled conditional PR link. The maintainer controls all Git operations. Record `implemented`, `tested`, `accepted` and `merged` independently. The assistant does not claim to have executed tests on the maintainer's machine or merged a PR without evidence.
+
