@@ -10,12 +10,14 @@ import Workspace from "./Workspace";
 import {
   captureEvidence,
   createProject,
+  deleteFinding,
   discardDraft,
   finalizeSession,
   getWorkspace,
   minimizeWindow,
   saveFinding,
   startSession,
+  updateFinding,
   type WorkspaceSnapshot,
 } from "./native";
 
@@ -28,6 +30,8 @@ vi.mock("./native", () => ({
   captureEvidence: vi.fn(),
   saveFinding: vi.fn(),
   discardDraft: vi.fn(),
+  updateFinding: vi.fn(),
+  deleteFinding: vi.fn(),
 }));
 const blank: WorkspaceSnapshot = { projects: [], sessions: [], capture: null };
 const project = { id: "p1", name: "Raycode", output_root: "/tmp/qa" };
@@ -48,7 +52,7 @@ const session = {
 const active: WorkspaceSnapshot = {
   projects: [project],
   sessions: [session],
-  capture: { draft_count: 0, findings_count: 0, draft_input: null },
+  capture: { draft_count: 0, findings: [], draft_input: null },
 };
 
 beforeEach(() => {
@@ -148,15 +152,21 @@ it("requires reload after an ambiguous mutation failure", async () => {
 
 const draft: WorkspaceSnapshot = {
   ...active,
-  capture: { draft_count: 1, findings_count: 0, draft_input: null },
+  capture: { draft_count: 1, findings: [], draft_input: null },
 };
 
 it("captures, collects a description and saves without finalizing the session", async () => {
   vi.mocked(getWorkspace).mockResolvedValue(active);
   vi.mocked(captureEvidence).mockResolvedValue(draft);
+  const finding1 = {
+    id: "FQ-001",
+    input: { description: "Button is broken", expected: "", category: "", severity: "" },
+    evidence_count: 1,
+    created_at_unix: 1,
+  };
   vi.mocked(saveFinding).mockResolvedValue({
     ...active,
-    capture: { draft_count: 0, findings_count: 1, draft_input: null },
+    capture: { draft_count: 0, findings: [finding1], draft_input: null },
   });
   vi.mocked(minimizeWindow).mockResolvedValue(undefined);
   render(<Workspace />);
@@ -246,4 +256,55 @@ it("keeps typed text on save failure and requires reload", async () => {
     ).toBe(false),
   );
   expect(desc.value).toBe("Preserve me");
+});
+
+const withFinding: WorkspaceSnapshot = {
+  projects: [project],
+  sessions: [session],
+  capture: {
+    draft_count: 0,
+    findings: [
+      {
+        id: "FQ-001",
+        input: { description: "Login broken", expected: "", category: "", severity: "high" },
+        evidence_count: 1,
+        created_at_unix: 1,
+      },
+    ],
+    draft_input: null,
+  },
+};
+
+it("shows saved findings and allows editing them", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(withFinding);
+  vi.mocked(updateFinding).mockResolvedValue(withFinding);
+  render(<Workspace />);
+  expect(await screen.findByText("FQ-001")).toBeTruthy();
+  expect(screen.getByText("Login broken")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const desc = screen.getByLabelText<HTMLTextAreaElement>("Problem description");
+  expect(desc.value).toBe("Login broken");
+  fireEvent.change(desc, { target: { value: "Updated description" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(updateFinding).toHaveBeenCalledOnce());
+  expect(updateFinding).toHaveBeenCalledWith(
+    "s1",
+    "FQ-001",
+    expect.objectContaining({ description: "Updated description" }),
+  );
+});
+
+it("requires delete confirmation and removes finding on confirm", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(withFinding);
+  vi.mocked(deleteFinding).mockResolvedValue(active);
+  render(<Workspace />);
+  await screen.findByText("FQ-001");
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(deleteFinding).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(deleteFinding).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+  await waitFor(() => expect(deleteFinding).toHaveBeenCalledOnce());
+  expect(deleteFinding).toHaveBeenCalledWith("s1", "FQ-001");
 });

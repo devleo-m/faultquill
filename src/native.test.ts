@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import {
   captureEvidence,
   createProject,
+  deleteFinding,
   discardDraft,
   finalizeSession,
   getRuntimeInfo,
@@ -10,6 +11,7 @@ import {
   minimizeWindow,
   saveFinding,
   startSession,
+  updateFinding,
 } from "./native";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -59,5 +61,18 @@ it("exposes only session IDs and validated finding input for capture operations"
     ["capture_evidence", { sessionId: "s1" }],
     ["save_finding", { sessionId: "s1", input }],
     ["discard_draft", { sessionId: "s1" }],
+  ]);
+});
+
+it("passes finding ID and input for update and only IDs for delete", async () => {
+  vi.mocked(invoke).mockClear();
+  const snapshot = { projects: [], sessions: [], capture: null };
+  vi.mocked(invoke).mockResolvedValue(snapshot);
+  const input = { description: "Fixed", expected: "", category: "", severity: "" };
+  await updateFinding("s1", "FQ-001", input);
+  await deleteFinding("s1", "FQ-001");
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["update_finding", { sessionId: "s1", findingId: "FQ-001", input }],
+    ["delete_finding", { sessionId: "s1", findingId: "FQ-001" }],
   ]);
 });

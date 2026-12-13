@@ -1,6 +1,6 @@
 # FaultQuill — Roadmap
 
-Status: foundation in progress. Merged code is distinct from tested and accepted code. Target: the maintainer's Ubuntu workstation. The goal is to return to Raycode and CopperLid as soon as a reliable QA workflow exists.
+Status: foundation in progress. Merged code is distinct from tested and accepted code. Target: the maintainer's Ubuntu workstation.
 
 ## Development sequence
 
@@ -94,7 +94,7 @@ Acceptance: reproducible install and operation on the target workstation, docume
 ### FQ-009 — Release pipeline and MVP acceptance
 
 - [ ] Add restricted, tag-driven Linux release workflow, package checksums and draft release artifacts.
-- [ ] Run a real Raycode or CopperLid QA session and deliver its complete evidence folder to the intended reviewer/agent.
+- [ ] Run a real QA session on a desktop application and deliver its complete evidence folder to the intended reviewer/agent.
 - [ ] Verify CI, release build, installation guide and license notices.
 - [ ] Approve stable promotion; publish release manually if desired.
 

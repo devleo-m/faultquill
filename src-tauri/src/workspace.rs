@@ -173,6 +173,23 @@ fn atomic_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     sync_dir(parent)
 }
 
+fn cleanup_orphans(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(".pending-")
+            || name.starts_with(".discarded-")
+            || name.starts_with(".tmp-")
+        {
+            let p = entry.path();
+            let _ = fs::remove_dir_all(&p).or_else(|_| fs::remove_file(&p));
+        }
+    }
+}
+
 fn sync_dir(path: &Path) -> Result<()> {
     File::open(path).and_then(|f| f.sync_all()).map_err(fail(
         "Directory sync failed; reload workspace before retrying",
@@ -258,6 +275,7 @@ impl Store {
         let mut sessions = Vec::new();
         for p in &r.projects {
             let dir = project_dir(p)?;
+            cleanup_orphans(&dir);
             for entry in fs::read_dir(&dir).map_err(fail("Cannot list project sessions"))? {
                 let entry = entry.map_err(fail("Cannot inspect session entry"))?;
                 let name = entry.file_name();
@@ -528,5 +546,29 @@ mod tests {
         )
         .unwrap();
         assert!(store.snapshot().unwrap().sessions.is_empty());
+    }
+    #[test]
+    fn orphan_cleanup_on_restart() {
+        let tmp = Temp::new();
+        let (store, out) = tmp.setup();
+        let ws = store.create_project("Raycode", &out).unwrap();
+        let pid = &ws.projects[0].id;
+        let pdir = out.join(pid);
+        // Simulate orphaned dirs from crashes during different operations.
+        private_dir(&pdir.join(format!(".pending-{}", id()))).unwrap();
+        private_dir(&pdir.join(format!(".discarded-{}", id()))).unwrap();
+        fs::write(pdir.join(format!(".tmp-{}", id())), b"stale").unwrap();
+        drop(store);
+        let store = Store::open(tmp.0.join("state")).unwrap();
+        // snapshot() calls cleanup_orphans; orphans are gone.
+        let ws = store.snapshot().unwrap();
+        assert!(ws.sessions.is_empty());
+        assert_eq!(
+            fs::read_dir(&pdir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .count(),
+            0
+        );
     }
 }
