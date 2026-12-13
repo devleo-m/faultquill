@@ -564,10 +564,7 @@ mod tests {
         let ws = store.snapshot().unwrap();
         assert!(ws.sessions.is_empty());
         assert_eq!(
-            fs::read_dir(&pdir)
-                .unwrap()
-                .filter_map(|e| e.ok())
-                .count(),
+            fs::read_dir(&pdir).unwrap().filter_map(|e| e.ok()).count(),
             0
         );
     }

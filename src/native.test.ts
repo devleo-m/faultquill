@@ -68,7 +68,12 @@ it("passes finding ID and input for update and only IDs for delete", async () =>
   vi.mocked(invoke).mockClear();
   const snapshot = { projects: [], sessions: [], capture: null };
   vi.mocked(invoke).mockResolvedValue(snapshot);
-  const input = { description: "Fixed", expected: "", category: "", severity: "" };
+  const input = {
+    description: "Fixed",
+    expected: "",
+    category: "",
+    severity: "",
+  };
   await updateFinding("s1", "FQ-001", input);
   await deleteFinding("s1", "FQ-001");
   expect(vi.mocked(invoke).mock.calls).toEqual([

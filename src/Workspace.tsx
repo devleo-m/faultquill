@@ -214,70 +214,73 @@ export default function Workspace() {
                   editLabel={`Editing ${editing.id}`}
                 />
               )}
-              {!hasDraft && !editing && capture && capture.findings.length > 0 && (
-                <div className="findings-list">
-                  <h3>Saved findings</h3>
-                  <ul>
-                    {capture.findings.map((f) => (
-                      <li key={f.id}>
-                        <strong>{f.id}</strong>
-                        <span>{f.input.description}</span>
-                        <span className="muted">
-                          {f.evidence_count}{" "}
-                          {f.evidence_count === 1 ? "image" : "images"}
-                          {f.input.severity ? ` · ${f.input.severity}` : ""}
-                        </span>
-                        <div className="finding-actions">
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={busy || stale || confirm}
-                            onClick={() => startEdit(f)}
-                          >
-                            Edit
-                          </button>
-                          {deleteConfirm === f.id ? (
-                            <>
-                              <span>Delete {f.id}?</span>
-                              <button
-                                type="button"
-                                disabled={busy || stale}
-                                onClick={() =>
-                                  void run(async () => {
-                                    setData(
-                                      await deleteFinding(active!.id, f.id),
-                                    );
-                                    setDeleteConfirm(null);
-                                  }, true)
-                                }
-                              >
-                                Confirm delete
-                              </button>
-                              <button
-                                type="button"
-                                className="secondary"
-                                disabled={busy}
-                                onClick={() => setDeleteConfirm(null)}
-                              >
-                                Cancel
-                              </button>
-                            </>
-                          ) : (
+              {!hasDraft &&
+                !editing &&
+                capture &&
+                capture.findings.length > 0 && (
+                  <div className="findings-list">
+                    <h3>Saved findings</h3>
+                    <ul>
+                      {capture.findings.map((f) => (
+                        <li key={f.id}>
+                          <strong>{f.id}</strong>
+                          <span>{f.input.description}</span>
+                          <span className="muted">
+                            {f.evidence_count}{" "}
+                            {f.evidence_count === 1 ? "image" : "images"}
+                            {f.input.severity ? ` · ${f.input.severity}` : ""}
+                          </span>
+                          <div className="finding-actions">
                             <button
                               type="button"
                               className="secondary"
                               disabled={busy || stale || confirm}
-                              onClick={() => setDeleteConfirm(f.id)}
+                              onClick={() => startEdit(f)}
                             >
-                              Delete
+                              Edit
                             </button>
-                          )}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+                            {deleteConfirm === f.id ? (
+                              <>
+                                <span>Delete {f.id}?</span>
+                                <button
+                                  type="button"
+                                  disabled={busy || stale}
+                                  onClick={() =>
+                                    void run(async () => {
+                                      setData(
+                                        await deleteFinding(active!.id, f.id),
+                                      );
+                                      setDeleteConfirm(null);
+                                    }, true)
+                                  }
+                                >
+                                  Confirm delete
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary"
+                                  disabled={busy}
+                                  onClick={() => setDeleteConfirm(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={busy || stale || confirm}
+                                onClick={() => setDeleteConfirm(f.id)}
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               <div className="workspace-actions">
                 <button
                   type="button"

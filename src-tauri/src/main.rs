@@ -10,7 +10,6 @@ use workspace::{
     Store, Workspace,
 };
 
-
 #[derive(Debug, Serialize)]
 struct RuntimeInfo {
     version: &'static str,
@@ -168,7 +167,9 @@ async fn update_finding(
             .try_lock()
             .map_err(|_| "A capture or finding operation is already running")?;
         let state = app.state::<ManagedStore>();
-        with_store(&state, |store| store.update_finding(&session_id, &finding_id, input))
+        with_store(&state, |store| {
+            store.update_finding(&session_id, &finding_id, input)
+        })
     })
     .await
     .map_err(|_| "Update task failed; reload workspace".to_string())?
@@ -186,7 +187,9 @@ async fn delete_finding(
             .try_lock()
             .map_err(|_| "A capture or finding operation is already running")?;
         let state = app.state::<ManagedStore>();
-        with_store(&state, |store| store.delete_finding(&session_id, &finding_id))
+        with_store(&state, |store| {
+            store.delete_finding(&session_id, &finding_id)
+        })
     })
     .await
     .map_err(|_| "Delete task failed; reload workspace".to_string())?

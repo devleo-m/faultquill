@@ -160,7 +160,12 @@ it("captures, collects a description and saves without finalizing the session", 
   vi.mocked(captureEvidence).mockResolvedValue(draft);
   const finding1 = {
     id: "FQ-001",
-    input: { description: "Button is broken", expected: "", category: "", severity: "" },
+    input: {
+      description: "Button is broken",
+      expected: "",
+      category: "",
+      severity: "",
+    },
     evidence_count: 1,
     created_at_unix: 1,
   };
@@ -266,7 +271,12 @@ const withFinding: WorkspaceSnapshot = {
     findings: [
       {
         id: "FQ-001",
-        input: { description: "Login broken", expected: "", category: "", severity: "high" },
+        input: {
+          description: "Login broken",
+          expected: "",
+          category: "",
+          severity: "high",
+        },
         evidence_count: 1,
         created_at_unix: 1,
       },
@@ -282,7 +292,9 @@ it("shows saved findings and allows editing them", async () => {
   expect(await screen.findByText("FQ-001")).toBeTruthy();
   expect(screen.getByText("Login broken")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  const desc = screen.getByLabelText<HTMLTextAreaElement>("Problem description");
+  const desc = screen.getByLabelText<HTMLTextAreaElement>(
+    "Problem description",
+  );
   expect(desc.value).toBe("Login broken");
   fireEvent.change(desc, { target: { value: "Updated description" } });
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
