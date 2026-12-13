@@ -7,6 +7,10 @@ use std::{
         net::UnixDatagram,
     },
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 use tauri::Emitter;
@@ -17,7 +21,11 @@ const ROOT_NAME: &str = "faultquill-shortcut-v1";
 const SOCKET_NAME: &str = "capture.sock";
 type Result<T> = std::result::Result<T, String>;
 
-pub struct Status(pub Result<()>);
+pub struct Status {
+    pub startup: Result<()>,
+    // Set to false by the listener thread on unexpected exit.
+    pub alive: Arc<AtomicBool>,
+}
 
 fn uid() -> u32 {
     // SAFETY: getuid takes no arguments and has no memory effects.
@@ -116,37 +124,43 @@ fn is_request(bytes: &[u8]) -> bool {
     bytes == MESSAGE
 }
 
-pub fn start(app: tauri::AppHandle) -> Result<()> {
-    let (socket, lock) = endpoint(&runtime_root(true)?)?;
-    let _listener = std::thread::Builder::new()
-        .name("fq-shortcut".into())
-        .spawn(move || {
-            // Keep the advisory lock and blocking socket alive until process exit.
-            let _lock = lock;
-            let mut buf = [0_u8; 64];
-            let mut last = None::<Instant>;
-            loop {
-                match socket.recv(&mut buf) {
-                    Ok(n) if is_request(&buf[..n]) => {
-                        if last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
-                            continue;
+pub fn start(app: tauri::AppHandle) -> Status {
+    let alive = Arc::new(AtomicBool::new(true));
+    let startup = (|| -> Result<()> {
+        let (socket, lock) = endpoint(&runtime_root(true)?)?;
+        let alive_flag = Arc::clone(&alive);
+        std::thread::Builder::new()
+            .name("fq-shortcut".into())
+            .spawn(move || {
+                // Keep the advisory lock and blocking socket alive until process exit.
+                let _lock = lock;
+                let mut buf = [0_u8; 64];
+                let mut last = None::<Instant>;
+                loop {
+                    match socket.recv(&mut buf) {
+                        Ok(n) if is_request(&buf[..n]) => {
+                            if last.is_some_and(|t| t.elapsed() < Duration::from_millis(250)) {
+                                continue;
+                            }
+                            last = Some(Instant::now());
+                            if app.emit_to("main", EVENT, ()).is_err() {
+                                eprintln!("FaultQuill: shortcut event could not be delivered");
+                            }
                         }
-                        last = Some(Instant::now());
-                        if app.emit_to("main", EVENT, ()).is_err() {
-                            eprintln!("FaultQuill: shortcut event could not be delivered");
+                        Ok(_) => {}
+                        Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                        Err(_) => {
+                            eprintln!("FaultQuill: shortcut listener stopped; restart to retry");
+                            alive_flag.store(false, Ordering::Release);
+                            break;
                         }
-                    }
-                    Ok(_) => {}
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => {
-                        eprintln!("FaultQuill: shortcut listener stopped; restart to retry");
-                        break;
                     }
                 }
-            }
-        })
-        .map_err(|_| "Cannot start shortcut listener")?;
-    Ok(())
+            })
+            .map_err(|_| "Cannot start shortcut listener")?;
+        Ok(())
+    })();
+    Status { startup, alive }
 }
 
 #[cfg(test)]
