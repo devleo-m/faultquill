@@ -1,10 +1,14 @@
+mod capture;
 mod workspace;
 
 use serde::Serialize;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use workspace::{Store, Workspace};
+use workspace::{
+    findings::{capture_with, FindingInput},
+    Store, Workspace,
+};
 
 #[derive(Debug, Serialize)]
 struct RuntimeInfo {
@@ -23,6 +27,7 @@ fn runtime_info() -> RuntimeInfo {
 }
 
 type ManagedStore = Mutex<Store>;
+type CaptureGate = Mutex<()>;
 type CommandResult<T> = Result<T, String>;
 
 fn with_store<T>(
@@ -74,9 +79,79 @@ fn start_session(
 #[tauri::command]
 fn finalize_session(
     state: State<'_, ManagedStore>,
+    gate: State<'_, CaptureGate>,
     session_id: String,
 ) -> CommandResult<Workspace> {
+    let _guard = gate
+        .try_lock()
+        .map_err(|_| "A capture or finding operation is already running")?;
     with_store(&state, |store| store.finalize_session(&session_id))
+}
+
+#[tauri::command]
+async fn capture_evidence(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    session_id: String,
+) -> CommandResult<Option<Workspace>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.check_capture(&session_id))?;
+        window
+            .minimize()
+            .map_err(|_| "Cannot minimize FaultQuill before capture")?;
+        // Allow the compositor to present the underlying window. This is a target-Ubuntu
+        // heuristic, not a guarantee; verify with real captures on the workstation.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let result = capture_with(&capture::Flameshot, |bytes| {
+            with_store(&state, |store| store.append_evidence(&session_id, bytes))
+        });
+        let restore = window.unminimize();
+        let show = window.show();
+        let focus = window.set_focus();
+        if restore.is_err() || show.is_err() || focus.is_err() {
+            eprintln!("FaultQuill: restore the window from the Ubuntu dock if necessary");
+        }
+        result
+    })
+    .await
+    .map_err(|_| "Capture task failed; reload workspace".to_string())?
+}
+
+#[tauri::command]
+async fn save_finding(
+    app: tauri::AppHandle,
+    session_id: String,
+    input: FindingInput,
+) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.save_finding(&session_id, input))
+    })
+    .await
+    .map_err(|_| "Save task failed; reload workspace".to_string())?
+}
+
+#[tauri::command]
+async fn discard_draft(app: tauri::AppHandle, session_id: String) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.discard_draft(&session_id))
+    })
+    .await
+    .map_err(|_| "Discard task failed; reload workspace".to_string())?
 }
 
 #[tauri::command]
@@ -93,6 +168,7 @@ fn main() {
             let root = app.path().app_data_dir()?;
             let store = Store::open(root).map_err(std::io::Error::other)?;
             app.manage(Mutex::new(store));
+            app.manage(CaptureGate::new(()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -101,7 +177,10 @@ fn main() {
             create_project,
             start_session,
             finalize_session,
-            minimize_window
+            minimize_window,
+            capture_evidence,
+            save_finding,
+            discard_draft
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill desktop application");

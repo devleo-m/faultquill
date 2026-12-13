@@ -22,9 +22,23 @@ export interface Session {
   updated_at_unix: number;
 }
 
+export interface FindingInput {
+  description: string;
+  expected: string;
+  category: string;
+  severity: string;
+}
+
+export interface CaptureState {
+  draft_count: number;
+  findings_count: number;
+  draft_input: FindingInput | null;
+}
+
 export interface WorkspaceSnapshot {
   projects: Project[];
   sessions: Session[];
+  capture: CaptureState | null;
 }
 
 export function getRuntimeInfo(): Promise<RuntimeInfo> {
@@ -52,4 +66,21 @@ export function finalizeSession(sessionId: string): Promise<WorkspaceSnapshot> {
 
 export function minimizeWindow(): Promise<void> {
   return invoke<void>("minimize_window");
+}
+
+export function captureEvidence(
+  sessionId: string,
+): Promise<WorkspaceSnapshot | null> {
+  return invoke<WorkspaceSnapshot | null>("capture_evidence", { sessionId });
+}
+
+export function saveFinding(
+  sessionId: string,
+  input: FindingInput,
+): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("save_finding", { sessionId, input });
+}
+
+export function discardDraft(sessionId: string): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("discard_draft", { sessionId });
 }

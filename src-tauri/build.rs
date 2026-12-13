@@ -7,6 +7,9 @@ fn main() {
             "start_session",
             "finalize_session",
             "minimize_window",
+            "capture_evidence",
+            "save_finding",
+            "discard_draft",
         ]),
     ))
     .expect("failed to configure FaultQuill build");

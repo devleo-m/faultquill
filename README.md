@@ -89,7 +89,7 @@ The approved identity is FaultQuill: a quill combined with capture-frame corners
 
 ## Development
 
-The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. The workspace creates local projects and sessions, restores session metadata, and uses the Ubuntu dock to restore the minimized window. Capture remains a separate proof of concept until FQ-005. The roadmap is the source of task ordering.
+The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. The workspace creates local projects and sessions, restores session metadata, and uses the Ubuntu dock to restore the minimized window. FQ-005 integrates on-demand annotated desktop capture and finding persistence using Flameshot. Restore FaultQuill from the Ubuntu dock to start a capture. Markdown report rendering remains pending FQ-007. The roadmap is the source of task ordering.
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
@@ -101,3 +101,7 @@ The default integration branch is `development`. Task branches originate from `d
 ## License
 
 MIT is proposed for FaultQuill's original code; the maintainer must confirm the license and copyright holder before public distribution. Third-party components remain subject to their own licenses. A separate `LICENSE` file and required notices will be added before distribution.
+
+## Capture workflow (FQ-005)
+
+Start an active session, click Capture screenshot, annotate in Flameshot, enter a description, optionally add up to eight images and save. Save & continue testing minimizes the application; restore it from the dock for the next capture. The current implementation stores canonical JSON findings and annotated PNGs locally. Markdown report generation and the global shortcut are not yet integrated. Test and acceptance remain required.
