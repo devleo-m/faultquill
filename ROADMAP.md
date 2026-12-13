@@ -1,14 +1,14 @@
 # FaultQuill — Roadmap
 
-Status: initial plan. All tasks are pending; documentation delivery is not evidence of a commit or completed implementation. Target: the maintainer's Ubuntu workstation. The goal is to return to Raycode and CopperLid as soon as a reliable QA workflow exists.
+Status: foundation in progress. Merged code is distinct from tested and accepted code. Target: the maintainer's Ubuntu workstation. The goal is to return to Raycode and CopperLid as soon as a reliable QA workflow exists.
 
 ## Development sequence
 
 | ID | Task | Depends on | Status |
 | --- | --- | --- | --- |
-| FQ-001 | Project foundation documentation | — | Pending maintainer review |
-| FQ-002 | Local environment and capture proof of concept | FQ-001 | Pending |
-| FQ-003 | Runnable desktop foundation and CI | FQ-002 | Pending |
+| FQ-001 | Project foundation documentation | — | Merged (PR #5) |
+| FQ-002 | Local environment and capture proof of concept | FQ-001 | Merged (PR #6); local acceptance evidence required |
+| FQ-003 | Runnable desktop foundation and CI | FQ-002 | Implementation; local and CI acceptance pending |
 | FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Pending |
 | FQ-005 | Capture and finding workflow | FQ-004 | Pending |
 | FQ-006 | Reliable persistence and recovery | FQ-005 | Pending |
@@ -18,10 +18,10 @@ Status: initial plan. All tasks are pending; documentation delivery is not evide
 
 ### FQ-001 — Project foundation documentation
 
-- [ ] Establish README, architecture and roadmap.
+- [x] Establish README, architecture and roadmap.
 - [ ] Review boundaries, brand and local-first rules.
 - [ ] Establish integration branch and PR workflow.
-- [ ] Accept documentation PR into `development`.
+- [x] Accept documentation PR into `development`.
 
 Acceptance: three consistent documents; no unsupported claims of implementation. No application build or CI exists yet.
 
