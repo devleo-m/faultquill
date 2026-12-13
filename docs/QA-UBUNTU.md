@@ -26,7 +26,7 @@ Record Ubuntu release (`lsb_release -ds`), architecture (`uname -m`), desktop (`
 - [ ] Restart with unsaved autosaved text and images, verify reload, then save. Simulate ordinary close with failed autosave in an isolated test workspace; verify it stays open.
 - [ ] Edit/delete, finalize, reopen session, verify REPORT.md and all relative links; preserve recovery artifacts. Report destination failure does not erase canonical data.
 - [ ] Verify two instances cannot write same workspace. Close and reopen, ensuring the shortcut works after stale socket cleanup.
-- [ ] Uninstall with `sudo apt remove faultquill` (confirm package name). The user-selected QA output and app-data must remain. Reinstall the same package and verify the synthetic session reopens. Do not purge or delete user directories.
+- [ ] Uninstall with `sudo apt remove fault-quill` (confirm package name with `dpkg-deb -f package.deb Package`). The user-selected QA output and app-data must remain. Reinstall the same package and verify the synthetic session reopens. Do not purge or delete user directories.
 
 ## Measurements
 
