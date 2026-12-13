@@ -13,6 +13,7 @@ interface Props {
   disabled: boolean;
   onSave: (input: FindingInput, resume: boolean) => void;
   onDiscard: () => void;
+  editLabel?: string;
 }
 export default function FindingForm({
   initial,
@@ -20,6 +21,7 @@ export default function FindingForm({
   disabled,
   onSave,
   onDiscard,
+  editLabel,
 }: Props) {
   const [input, setInput] = useState<FindingInput>(() => initial ?? empty);
   const [confirm, setConfirm] = useState(false);
@@ -39,14 +41,16 @@ export default function FindingForm({
       onSubmit={save}
       aria-labelledby="finding-heading"
     >
-      <h2 id="finding-heading">New finding</h2>
+      <h2 id="finding-heading">{editLabel ?? "New finding"}</h2>
       <p>
         {count} {count === 1 ? "image" : "images"} attached
       </p>
-      <p className="muted">
-        Only the annotated screenshots are retained. Redact sensitive
-        information in Flameshot before accepting a capture.
-      </p>
+      {!editLabel && (
+        <p className="muted">
+          Only the annotated screenshots are retained. Redact sensitive
+          information in Flameshot before accepting a capture.
+        </p>
+      )}
       <label htmlFor="finding-description">Problem description</label>
       <textarea
         id="finding-description"
@@ -97,41 +101,59 @@ export default function FindingForm({
         </label>
       </div>
       <div className="workspace-actions">
-        <button type="submit" disabled={disabled || confirm || !valid}>
-          Save &amp; continue testing
-        </button>
-        <button
-          type="button"
-          className="secondary"
-          disabled={disabled || confirm || !valid}
-          onClick={() => onSave(input, false)}
-        >
-          Save &amp; stay
-        </button>
-        {!confirm && (
-          <button
-            type="button"
-            className="secondary"
-            disabled={disabled}
-            onClick={() => setConfirm(true)}
-          >
-            Discard draft
-          </button>
-        )}
-        {confirm && (
+        {editLabel ? (
           <>
-            <span>Discard these screenshots and this draft?</span>
-            <button type="button" disabled={disabled} onClick={onDiscard}>
-              Confirm discard
+            <button type="submit" disabled={disabled || !valid}>
+              Save changes
             </button>
             <button
               type="button"
               className="secondary"
               disabled={disabled}
-              onClick={() => setConfirm(false)}
+              onClick={onDiscard}
             >
-              Keep draft
+              Cancel editing
             </button>
+          </>
+        ) : (
+          <>
+            <button type="submit" disabled={disabled || confirm || !valid}>
+              Save &amp; continue testing
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={disabled || confirm || !valid}
+              onClick={() => onSave(input, false)}
+            >
+              Save &amp; stay
+            </button>
+            {!confirm && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={disabled}
+                onClick={() => setConfirm(true)}
+              >
+                Discard draft
+              </button>
+            )}
+            {confirm && (
+              <>
+                <span>Discard these screenshots and this draft?</span>
+                <button type="button" disabled={disabled} onClick={onDiscard}>
+                  Confirm discard
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={disabled}
+                  onClick={() => setConfirm(false)}
+                >
+                  Keep draft
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
