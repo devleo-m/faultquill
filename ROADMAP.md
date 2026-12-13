@@ -8,8 +8,8 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | --- | --- | --- | --- |
 | FQ-001 | Project foundation documentation | — | Merged (PR #5) |
 | FQ-002 | Local environment and capture proof of concept | FQ-001 | Merged (PR #6); local acceptance evidence required |
-| FQ-003 | Runnable desktop foundation and CI | FQ-002 | Implementation; local and CI acceptance pending |
-| FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Pending |
+| FQ-003 | Runnable desktop foundation and CI | FQ-002 | Merged (PR #7); PR CI passed; local desktop validation reported |
+| FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Implementation; local and CI acceptance pending |
 | FQ-005 | Capture and finding workflow | FQ-004 | Pending |
 | FQ-006 | Reliable persistence and recovery | FQ-005 | Pending |
 | FQ-007 | Markdown reports and session review | FQ-006 | Pending |

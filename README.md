@@ -18,7 +18,7 @@
 
 ---
 
-> **Project status: desktop foundation under validation.** The target is the maintainer's Ubuntu workstation. No supported release or performance benchmark is claimed yet.
+> **Project status: desktop foundation merged; project/session workspace under validation.** The target is the maintainer's Ubuntu workstation. No supported release or performance benchmark is claimed yet.
 
 ## Why FaultQuill?
 
@@ -89,7 +89,7 @@ The approved identity is FaultQuill: a quill combined with capture-frame corners
 
 ## Development
 
-The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. Capture remains a separate proof of concept until FQ-005. The roadmap is the source of task ordering.
+The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. The workspace creates local projects and sessions, restores session metadata, and uses the Ubuntu dock to restore the minimized window. Capture remains a separate proof of concept until FQ-005. The roadmap is the source of task ordering.
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)

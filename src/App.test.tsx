@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { getRuntimeInfo, type RuntimeInfo } from "./native";
 
+vi.mock("./Workspace", () => ({ default: () => null }));
 vi.mock("./native", () => ({ getRuntimeInfo: vi.fn() }));
 const getInfo = vi.mocked(getRuntimeInfo);
 const info: RuntimeInfo = {
