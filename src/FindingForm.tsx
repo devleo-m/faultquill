@@ -11,6 +11,7 @@ interface Props {
   initial: FindingInput | null;
   count: number;
   disabled: boolean;
+  onChange: (input: FindingInput) => void;
   onSave: (input: FindingInput, resume: boolean) => void;
   onDiscard: () => void;
 }
@@ -18,13 +19,17 @@ export default function FindingForm({
   initial,
   count,
   disabled,
+  onChange,
   onSave,
   onDiscard,
 }: Props) {
   const [input, setInput] = useState<FindingInput>(() => initial ?? empty);
   const [confirm, setConfirm] = useState(false);
-  const set = (field: keyof FindingInput, value: string) =>
-    setInput((old) => ({ ...old, [field]: value }));
+  const set = (field: keyof FindingInput, value: string) => {
+    const next = { ...input, [field]: value };
+    setInput(next);
+    onChange(next);
+  };
   const valid =
     input.description.trim().length > 0 &&
     new TextEncoder().encode(input.description).length <= 16 * 1024 &&

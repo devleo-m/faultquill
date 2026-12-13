@@ -2,7 +2,10 @@ mod capture;
 mod workspace;
 
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use workspace::{
@@ -28,6 +31,54 @@ fn runtime_info() -> RuntimeInfo {
 
 type ManagedStore = Mutex<Store>;
 type CaptureGate = Mutex<()>;
+#[derive(Default)]
+struct CaptureControl(Mutex<Option<Arc<AtomicBool>>>);
+struct CaptureTicket<'a> {
+    control: &'a CaptureControl,
+    cancelled: Arc<AtomicBool>,
+}
+impl CaptureControl {
+    fn begin(&self) -> CommandResult<CaptureTicket<'_>> {
+        let mut current = self.0.lock().map_err(|_| "Capture control unavailable")?;
+        if current.is_some() {
+            return Err("Capture already running".into());
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *current = Some(Arc::clone(&cancelled));
+        Ok(CaptureTicket {
+            control: self,
+            cancelled,
+        })
+    }
+    fn cancel(&self) -> CommandResult<bool> {
+        let current = self.0.lock().map_err(|_| "Capture control unavailable")?;
+        if let Some(flag) = current.as_ref() {
+            flag.store(true, Ordering::Release);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+}
+impl CaptureTicket<'_> {
+    fn seal(&self) -> CommandResult<bool> {
+        let mut current = self
+            .control
+            .0
+            .lock()
+            .map_err(|_| "Capture control unavailable")?;
+        let cancelled = self.cancelled.load(Ordering::Acquire);
+        *current = None;
+        Ok(cancelled)
+    }
+}
+impl Drop for CaptureTicket<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut current) = self.control.0.lock() {
+            *current = None;
+        }
+    }
+}
 type CommandResult<T> = Result<T, String>;
 
 fn with_store<T>(
@@ -41,8 +92,15 @@ fn with_store<T>(
 }
 
 #[tauri::command]
-fn get_workspace(state: State<'_, ManagedStore>) -> CommandResult<Workspace> {
-    with_store(&state, Store::snapshot)
+async fn get_workspace(app: tauri::AppHandle) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate.lock().map_err(|_| "Workspace recovery lock failed")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, Store::recover_snapshot)
+    })
+    .await
+    .map_err(|_| "Workspace recovery task failed".to_string())?
 }
 
 #[tauri::command]
@@ -60,6 +118,10 @@ async fn create_project(app: tauri::AppHandle, name: String) -> CommandResult<Op
         let path = selected
             .into_path()
             .map_err(|_| "Select a local filesystem folder".to_string())?;
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
         let state = app.state::<ManagedStore>();
         with_store(&state, |store| store.create_project(&name, &path)).map(Some)
     })
@@ -68,24 +130,61 @@ async fn create_project(app: tauri::AppHandle, name: String) -> CommandResult<Op
 }
 
 #[tauri::command]
-fn start_session(
-    state: State<'_, ManagedStore>,
+async fn start_session(
+    app: tauri::AppHandle,
     project_id: String,
     title: String,
 ) -> CommandResult<Workspace> {
-    with_store(&state, |store| store.start_session(&project_id, &title))
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.start_session(&project_id, &title))
+    })
+    .await
+    .map_err(|_| "Start session task failed".to_string())?
 }
 
 #[tauri::command]
-fn finalize_session(
-    state: State<'_, ManagedStore>,
-    gate: State<'_, CaptureGate>,
+async fn finalize_session(app: tauri::AppHandle, session_id: String) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.finalize_session(&session_id))
+    })
+    .await
+    .map_err(|_| "Finalize session task failed".to_string())?
+}
+
+#[tauri::command]
+fn cancel_capture(control: State<'_, CaptureControl>) -> CommandResult<bool> {
+    control.cancel()
+}
+
+#[tauri::command]
+async fn save_draft_text(
+    app: tauri::AppHandle,
     session_id: String,
-) -> CommandResult<Workspace> {
-    let _guard = gate
-        .try_lock()
-        .map_err(|_| "A capture or finding operation is already running")?;
-    with_store(&state, |store| store.finalize_session(&session_id))
+    draft_id: String,
+    input: FindingInput,
+) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| {
+            store.save_draft_text(&session_id, &draft_id, input)
+        })
+    })
+    .await
+    .map_err(|_| "Draft autosave task failed".to_string())?
 }
 
 #[tauri::command]
@@ -101,15 +200,25 @@ async fn capture_evidence(
             .map_err(|_| "A capture or finding operation is already running")?;
         let state = app.state::<ManagedStore>();
         with_store(&state, |store| store.check_capture(&session_id))?;
+        let control = app.state::<CaptureControl>();
+        let ticket = control.begin()?;
         window
             .minimize()
             .map_err(|_| "Cannot minimize FaultQuill before capture")?;
         // Allow the compositor to present the underlying window. This is a target-Ubuntu
         // heuristic, not a guarantee; verify with real captures on the workstation.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let result = capture_with(&capture::Flameshot, |bytes| {
-            with_store(&state, |store| store.append_evidence(&session_id, bytes))
-        });
+        let result = capture_with(
+            &capture::Flameshot {
+                cancel: &ticket.cancelled,
+            },
+            |bytes| {
+                if ticket.seal()? {
+                    return Ok(None);
+                }
+                with_store(&state, |store| store.append_evidence(&session_id, bytes)).map(Some)
+            },
+        );
         let restore = window.unminimize();
         let show = window.show();
         let focus = window.set_focus();
@@ -169,6 +278,7 @@ fn main() {
             let store = Store::open(root).map_err(std::io::Error::other)?;
             app.manage(Mutex::new(store));
             app.manage(CaptureGate::new(()));
+            app.manage(CaptureControl::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -180,7 +290,9 @@ fn main() {
             minimize_window,
             capture_evidence,
             save_finding,
-            discard_draft
+            discard_draft,
+            cancel_capture,
+            save_draft_text
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill desktop application");

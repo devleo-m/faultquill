@@ -105,3 +105,7 @@ MIT is proposed for FaultQuill's original code; the maintainer must confirm the 
 ## Capture workflow (FQ-005)
 
 Start an active session, click Capture screenshot, annotate in Flameshot, enter a description, optionally add up to eight images and save. Save & continue testing minimizes the application; restore it from the dock for the next capture. The current implementation stores canonical JSON findings and annotated PNGs locally. Markdown report generation and the global shortcut are not yet integrated. Test and acceptance remain required.
+
+## Recovery workflow (FQ-006)
+
+Draft text is saved locally after a 500 ms debounce and before ordinary desktop close and subsequent actions. Only acknowledged writes are durable; sudden termination can lose changes not yet flushed. Restore the window from the dock to request cancellation while capture is pending. Unknown nonzero Flameshot exits remain ambiguous; a five-minute timeout terminates FaultQuill's child process. Recovery validates session metadata and PNGs, preserves interrupted artifacts under private .recovery directories and exposes unavailable projects in a read-only workspace. Restore the original directories or inspect the preserved artifacts, then reload. Do not delete recovery data until reviewed. Reports, thumbnails, desktop-wide shortcut and packaging remain pending.

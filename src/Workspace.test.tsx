@@ -8,6 +8,9 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Workspace from "./Workspace";
 import {
+  saveDraftText,
+  cancelCapture,
+  watchWindowClose,
   captureEvidence,
   createProject,
   discardDraft,
@@ -28,13 +31,24 @@ vi.mock("./native", () => ({
   captureEvidence: vi.fn(),
   saveFinding: vi.fn(),
   discardDraft: vi.fn(),
+  saveDraftText: vi.fn(),
+  cancelCapture: vi.fn(),
+  watchWindowClose: vi.fn(),
 }));
-const blank: WorkspaceSnapshot = { projects: [], sessions: [], capture: null };
+const blank: WorkspaceSnapshot = {
+  projects: [],
+  sessions: [],
+  capture: null,
+  project_issues: [],
+  recovery_notes: [],
+};
 const project = { id: "p1", name: "Raycode", output_root: "/tmp/qa" };
 const ready: WorkspaceSnapshot = {
   projects: [project],
   sessions: [],
   capture: null,
+  project_issues: [],
+  recovery_notes: [],
 };
 const session = {
   id: "s1",
@@ -48,12 +62,21 @@ const session = {
 const active: WorkspaceSnapshot = {
   projects: [project],
   sessions: [session],
-  capture: { draft_count: 0, findings_count: 0, draft_input: null },
+  project_issues: [],
+  recovery_notes: [],
+  capture: {
+    draft_id: null,
+    draft_count: 0,
+    findings_count: 0,
+    draft_input: null,
+  },
 };
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(getWorkspace).mockResolvedValue(blank);
+  vi.mocked(saveDraftText).mockResolvedValue(undefined);
+  vi.mocked(watchWindowClose).mockResolvedValue(() => undefined);
 });
 afterEach(cleanup);
 
@@ -103,6 +126,8 @@ it("recovers an active session and finalizes only after confirmation", async () 
     projects: [project],
     sessions: [{ ...session, status: "finalized" }],
     capture: null,
+    project_issues: [],
+    recovery_notes: [],
   });
   render(<Workspace />);
   expect(await screen.findByText("ACTIVE SESSION")).toBeTruthy();
@@ -148,7 +173,12 @@ it("requires reload after an ambiguous mutation failure", async () => {
 
 const draft: WorkspaceSnapshot = {
   ...active,
-  capture: { draft_count: 1, findings_count: 0, draft_input: null },
+  capture: {
+    draft_id: "draft-1",
+    draft_count: 1,
+    findings_count: 0,
+    draft_input: null,
+  },
 };
 
 it("captures, collects a description and saves without finalizing the session", async () => {
@@ -156,7 +186,12 @@ it("captures, collects a description and saves without finalizing the session", 
   vi.mocked(captureEvidence).mockResolvedValue(draft);
   vi.mocked(saveFinding).mockResolvedValue({
     ...active,
-    capture: { draft_count: 0, findings_count: 1, draft_input: null },
+    capture: {
+      draft_id: null,
+      draft_count: 0,
+      findings_count: 1,
+      draft_input: null,
+    },
   });
   vi.mocked(minimizeWindow).mockResolvedValue(undefined);
   render(<Workspace />);
@@ -246,4 +281,106 @@ it("keeps typed text on save failure and requires reload", async () => {
     ).toBe(false),
   );
   expect(desc.value).toBe("Preserve me");
+});
+
+it("debounces text writes and flushes the latest text before adding evidence", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(draft);
+  vi.mocked(captureEvidence).mockResolvedValue(null);
+  render(<Workspace />);
+  const desc = await screen.findByLabelText("Problem description");
+  fireEvent.change(desc, { target: { value: "First" } });
+  fireEvent.change(desc, { target: { value: "Latest" } });
+  expect(saveDraftText).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Add screenshot" }));
+  await waitFor(() => expect(captureEvidence).toHaveBeenCalledTimes(1));
+  expect(saveDraftText).toHaveBeenCalledExactlyOnceWith("s1", "draft-1", {
+    description: "Latest",
+    expected: "",
+    category: "",
+    severity: "",
+  });
+  expect(vi.mocked(saveDraftText).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(captureEvidence).mock.invocationCallOrder[0],
+  );
+});
+
+it("restores text supplied by persisted draft", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue({
+    ...draft,
+    capture: {
+      ...draft.capture!,
+      draft_input: {
+        description: "Recovered",
+        expected: "Expected",
+        category: "visual",
+        severity: "medium",
+      },
+    },
+  });
+  render(<Workspace />);
+  expect(
+    (await screen.findByLabelText<HTMLTextAreaElement>("Problem description"))
+      .value,
+  ).toBe("Recovered");
+});
+
+it("allows explicit cancel while native capture is pending", async () => {
+  let complete!: (value: null) => void;
+  vi.mocked(getWorkspace).mockResolvedValue(active);
+  vi.mocked(captureEvidence).mockReturnValue(
+    new Promise((resolve) => {
+      complete = resolve;
+    }),
+  );
+  vi.mocked(cancelCapture).mockResolvedValue(true);
+  render(<Workspace />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Capture screenshot" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Cancel capture" }),
+  );
+  await waitFor(() => expect(cancelCapture).toHaveBeenCalledTimes(1));
+  complete(null);
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Cancelling…" })).toBeNull(),
+  );
+});
+
+it("displays healthy history but prevents mutations when recovery fails", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue({
+    ...active,
+    project_issues: [{ project_id: "p1", message: "Missing folder" }],
+  });
+  render(<Workspace />);
+  expect(await screen.findByText(/Workspace is read-only/)).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Capture screenshot",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Reload workspace" })
+      .disabled,
+  ).toBe(false);
+});
+
+it("flushes pending draft text when normal window close is requested", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(draft);
+  render(<Workspace />);
+  const desc = await screen.findByLabelText("Problem description");
+  fireEvent.change(desc, { target: { value: "Before close" } });
+  const handler = vi.mocked(watchWindowClose).mock.calls[0][0];
+  const event = { preventDefault: vi.fn() } as unknown as Parameters<
+    typeof handler
+  >[0];
+  // The actual close event is provided by Tauri; this test exercises the handler.
+  await handler(event);
+  expect(saveDraftText).toHaveBeenCalledExactlyOnceWith("s1", "draft-1", {
+    description: "Before close",
+    expected: "",
+    category: "",
+    severity: "",
+  });
+  expect(event.preventDefault).not.toHaveBeenCalled();
 });

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  cancelCapture,
+  watchWindowClose,
   captureEvidence,
   createProject,
   discardDraft,
@@ -12,6 +14,7 @@ import {
   type WorkspaceSnapshot,
 } from "./native";
 import FindingForm from "./FindingForm";
+import { useDraftAutosave } from "./useDraftAutosave";
 
 function message(error: unknown): string {
   return typeof error === "string"
@@ -30,8 +33,21 @@ export default function Workspace() {
   const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(true);
   const inFlight = useRef(false);
+  const [capturing, setCapturing] = useState(false);
+  const [cancelRequested, setCancelRequested] = useState(false);
+  const [closeWarning, setCloseWarning] = useState("");
+  const {
+    schedule,
+    flush,
+    pause,
+    reset,
+    reconcile,
+    pendingInput,
+    status: autosave,
+  } = useDraftAutosave();
   const active = data?.sessions.find((s) => s.status === "active");
   const capture = data?.capture;
+  const readOnly = (data?.project_issues.length ?? 0) > 0;
   const hasDraft = (capture?.draft_count ?? 0) > 0;
   const selected =
     data?.projects.find((p) => p.id === projectId) ?? data?.projects[0];
@@ -53,12 +69,57 @@ export default function Workspace() {
     };
   }, []);
 
-  async function run(action: () => Promise<void>, mutation = false) {
+  useEffect(() => {
+    let live = true;
+    let unlisten: (() => void) | undefined;
+    watchWindowClose(async (event) => {
+      if (inFlight.current) {
+        event.preventDefault();
+        setError("Finish or cancel the current operation before closing.");
+        return;
+      }
+      inFlight.current = true;
+      setBusy(true);
+      try {
+        await flush();
+      } catch {
+        event.preventDefault();
+        setError(
+          "Cannot close safely: draft text is not saved. Retry or explicitly discard the draft.",
+        );
+      } finally {
+        inFlight.current = false;
+        setBusy(false);
+      }
+    })
+      .then((stop) => {
+        if (live) unlisten = stop;
+        else stop();
+      })
+      .catch(() => {
+        if (live)
+          setCloseWarning(
+            "Close protection unavailable. Ensure the draft says Saved before closing.",
+          );
+      });
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [flush]);
+
+  async function run(
+    action: () => Promise<void>,
+    mutation = false,
+    mode: "flush" | "pause" = "flush",
+  ) {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
     try {
+      if (mode === "flush") await flush();
+      else await pause();
       await action();
     } catch (err) {
       setError(message(err));
@@ -109,17 +170,69 @@ export default function Workspace() {
           className="secondary"
           disabled={busy || loading}
           onClick={() =>
-            void run(async () => {
-              setData(await getWorkspace());
-              setStale(false);
-              setConfirm(false);
-            })
+            void run(
+              async () => {
+                const snapshot = await getWorkspace();
+                const current = snapshot.sessions.find(
+                  (item) => item.status === "active",
+                );
+                if (snapshot.project_issues.length === 0) {
+                  reconcile(current?.id, snapshot.capture?.draft_id);
+                  const pending = pendingInput(
+                    current?.id,
+                    snapshot.capture?.draft_id,
+                  );
+                  if (pending && snapshot.capture) {
+                    snapshot.capture = {
+                      ...snapshot.capture,
+                      draft_input: pending,
+                    };
+                    await flush().catch(() => undefined);
+                  }
+                }
+                setData(snapshot);
+                setStale(false);
+                setConfirm(false);
+              },
+              false,
+              "pause",
+            )
           }
         >
           Reload workspace
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {closeWarning && <p role="status">{closeWarning}</p>}
+      {readOnly && (
+        <div role="alert">
+          <strong>
+            Workspace is read-only until recovery issues are resolved.
+          </strong>
+          <ul>
+            {data?.project_issues.map((issue) => (
+              <li key={issue.project_id}>
+                {data?.projects.find((p) => p.id === issue.project_id)?.name}:{" "}
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+          <p>
+            Restore the affected folders or inspect the damaged metadata; then
+            reload. No data was reset.
+          </p>
+        </div>
+      )}
+      {!!data?.recovery_notes.length && (
+        <div role="status">
+          <strong>Recovery artifacts preserved</strong>
+          <ul>
+            {data.recovery_notes.map((note, i) => (
+              <li key={i}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {stale && (
         <p role="status">Reload the workspace before making another change.</p>
       )}
@@ -141,28 +254,66 @@ export default function Workspace() {
                 disabled={
                   busy ||
                   stale ||
+                  readOnly ||
                   confirm ||
                   !capture ||
                   capture.draft_count >= 8
                 }
                 onClick={() =>
                   void run(async () => {
-                    const snapshot = await captureEvidence(active.id);
-                    if (snapshot !== null) setData(snapshot);
+                    setCapturing(true);
+                    setCancelRequested(false);
+                    try {
+                      const snapshot = await captureEvidence(active.id);
+                      if (snapshot !== null) setData(snapshot);
+                    } finally {
+                      setCapturing(false);
+                      setCancelRequested(false);
+                    }
                   }, true)
                 }
               >
                 {hasDraft ? "Add screenshot" : "Capture screenshot"}
               </button>
+              {capturing && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={cancelRequested}
+                  onClick={() => {
+                    setCancelRequested(true);
+                    void cancelCapture()
+                      .then((accepted) => {
+                        if (!accepted) {
+                          setCancelRequested(false);
+                          setError(
+                            "Capture is not cancellable at this instant; retry if it is still running.",
+                          );
+                        }
+                      })
+                      .catch((err: unknown) => {
+                        setError(message(err));
+                        setCancelRequested(false);
+                      });
+                  }}
+                >
+                  {cancelRequested ? "Cancelling…" : "Cancel capture"}
+                </button>
+              )}
               {hasDraft && capture && (
                 <FindingForm
-                  key={active.id}
+                  key={`${active.id}:${capture.draft_id}`}
                   initial={capture.draft_input}
                   count={capture.draft_count}
-                  disabled={busy || stale || confirm}
+                  disabled={busy || stale || readOnly || confirm}
+                  onChange={(input) => {
+                    if (capture.draft_id)
+                      schedule(active.id, capture.draft_id, input);
+                  }}
                   onSave={(input: FindingInput, resume: boolean) =>
                     void run(async () => {
                       const snapshot = await saveFinding(active.id, input);
+                      reset();
                       setData(snapshot);
                       if (resume) {
                         try {
@@ -176,11 +327,39 @@ export default function Workspace() {
                     }, true)
                   }
                   onDiscard={() =>
-                    void run(async () => {
-                      setData(await discardDraft(active.id));
-                    }, true)
+                    void run(
+                      async () => {
+                        const snapshot = await discardDraft(active.id);
+                        reset();
+                        setData(snapshot);
+                      },
+                      true,
+                      "pause",
+                    )
                   }
                 />
+              )}
+              {hasDraft && (
+                <p role="status">
+                  {autosave === "error"
+                    ? "Draft autosave failed — text remains in memory. Retry before closing."
+                    : autosave === "pending" || autosave === "saving"
+                      ? "Saving draft…"
+                      : "Draft saved locally."}
+                </p>
+              )}
+              {hasDraft && autosave === "error" && (
+                <button
+                  type="button"
+                  disabled={busy || readOnly || stale}
+                  onClick={() =>
+                    void run(async () => {
+                      await flush();
+                    })
+                  }
+                >
+                  Retry autosave
+                </button>
               )}
               {hasDraft && (
                 <p className="muted">
@@ -199,7 +378,7 @@ export default function Workspace() {
                   <button
                     type="button"
                     className="secondary"
-                    disabled={busy || stale || hasDraft}
+                    disabled={busy || stale || readOnly || hasDraft}
                     onClick={() => setConfirm(true)}
                   >
                     Finalize session
@@ -210,7 +389,7 @@ export default function Workspace() {
                     <span>Finalize this session permanently?</span>
                     <button
                       type="button"
-                      disabled={busy || stale}
+                      disabled={busy || stale || readOnly}
                       onClick={finish}
                     >
                       Confirm finalization
@@ -237,7 +416,7 @@ export default function Workspace() {
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
               required
-              disabled={busy || stale}
+              disabled={busy || stale || readOnly}
             />
             <p className="muted">
               Choose a local QA output folder, preferably outside your source
@@ -245,7 +424,7 @@ export default function Workspace() {
             </p>
             <button
               type="submit"
-              disabled={busy || stale || !projectName.trim()}
+              disabled={busy || stale || readOnly || !projectName.trim()}
             >
               Choose folder &amp; create project
             </button>
@@ -258,7 +437,7 @@ export default function Workspace() {
                 id="project-select"
                 value={selected.id}
                 onChange={(e) => setProjectId(e.target.value)}
-                disabled={busy || stale || !!active}
+                disabled={busy || stale || readOnly || !!active}
               >
                 {data.projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -276,11 +455,13 @@ export default function Workspace() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
-                disabled={busy || stale || !!active}
+                disabled={busy || stale || readOnly || !!active}
               />
               <button
                 type="submit"
-                disabled={busy || stale || !!active || !title.trim()}
+                disabled={
+                  busy || stale || readOnly || !!active || !title.trim()
+                }
               >
                 Start session
               </button>

@@ -9,9 +9,9 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | FQ-001 | Project foundation documentation | — | Merged (PR #5) |
 | FQ-002 | Local environment and capture proof of concept | FQ-001 | Merged (PR #6); local acceptance evidence required |
 | FQ-003 | Runnable desktop foundation and CI | FQ-002 | Merged (PR #7); PR CI passed; local desktop validation reported |
-| FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Merged (PR #8); CI and local acceptance required before FQ-005 |
-| FQ-005 | Capture and finding workflow | FQ-004 | Implementation; local and CI acceptance pending |
-| FQ-006 | Reliable persistence and recovery | FQ-005 | Pending |
+| FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Merged (PR #8); development CI passed; manual acceptance to record |
+| FQ-005 | Capture and finding workflow | FQ-004 | Merged (PR #9); PR and development CI passed; manual acceptance to record |
+| FQ-006 | Reliable persistence and recovery | FQ-005 | Implementation; local and CI acceptance pending |
 | FQ-007 | Markdown reports and session review | FQ-006 | Pending |
 | FQ-008 | Local QA, performance and packaging | FQ-007 | Pending |
 | FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Pending |
@@ -107,3 +107,10 @@ PDF, ODT/LibreOffice, ZIP export if needed, Windows/macOS, further Linux distrib
 ## Delivery rules
 
 Each task delivery must contain scope, full files or explicit removals, manual commands, tests and expected results, a Conventional Commit, source and target branches, PR title/body and actual or clearly labeled conditional PR link. The maintainer controls all Git operations. Record `implemented`, `tested`, `accepted` and `merged` independently. The assistant does not claim to have executed tests on the maintainer's machine or merged a PR without evidence.
+
+## Review observations
+
+- FQ-006: OBS-001, OBS-002, OBS-003 (blocking work moved off the UI thread; measurement in FQ-008), OBS-007 through OBS-011. Unknown provider nonzero exits require workstation verification; do not silently reinterpret them as success.
+- FQ-007: OBS-012 (evidence preview) and deterministic Markdown reports.
+- FQ-008: OBS-003/004/005/013 (performance measurements, history efficiency, second-instance UX and global capture shortcut).
+- OBS-006: documentation updated continuously.

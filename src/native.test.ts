@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { expect, it, vi } from "vitest";
 import {
+  saveDraftText,
+  cancelCapture,
   captureEvidence,
   createProject,
   discardDraft,
@@ -59,5 +61,21 @@ it("exposes only session IDs and validated finding input for capture operations"
     ["capture_evidence", { sessionId: "s1" }],
     ["save_finding", { sessionId: "s1", input }],
     ["discard_draft", { sessionId: "s1" }],
+  ]);
+});
+
+it("uses draft identity and a narrow cancellation command", async () => {
+  vi.mocked(invoke).mockClear();
+  const input = {
+    description: "Draft",
+    expected: "",
+    category: "",
+    severity: "",
+  };
+  await saveDraftText("s1", "d1", input);
+  await cancelCapture();
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["save_draft_text", { sessionId: "s1", draftId: "d1", input }],
+    ["cancel_capture"],
   ]);
 });

@@ -3,6 +3,7 @@ pub mod findings;
 
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::Cell,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -55,6 +56,14 @@ pub struct Workspace {
     pub projects: Vec<Project>,
     pub sessions: Vec<Session>,
     pub capture: Option<findings::CaptureState>,
+    pub project_issues: Vec<ProjectIssue>,
+    pub recovery_notes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectIssue {
+    pub project_id: String,
+    pub message: String,
 }
 
 impl Workspace {
@@ -69,6 +78,7 @@ pub struct Store {
     root: PathBuf,
     // The OS releases this advisory lock when the process terminates.
     _lock: File,
+    recovery_blocked: Cell<bool>,
 }
 
 fn fail(context: &str) -> impl FnOnce(std::io::Error) -> String + '_ {
@@ -221,7 +231,11 @@ impl Store {
         lock.try_lock().map_err(|_| {
             "Workspace is locked by another instance or filesystem locking failed".to_string()
         })?;
-        Ok(Self { root, _lock: lock })
+        Ok(Self {
+            root,
+            _lock: lock,
+            recovery_blocked: Cell::new(false),
+        })
     }
 
     fn registry(&self) -> Result<Registry> {
@@ -254,30 +268,90 @@ impl Store {
     }
 
     pub fn snapshot(&self) -> Result<Workspace> {
+        if self.recovery_blocked.get() {
+            return Err("Workspace is read-only; resolve recovery issues and reload".into());
+        }
+        self.scan(false)
+    }
+
+    pub fn recover_snapshot(&self) -> Result<Workspace> {
+        let result = self.scan(true);
+        self.recovery_blocked.set(match &result {
+            Ok(ws) => !ws.project_issues.is_empty(),
+            Err(_) => true,
+        });
+        result
+    }
+
+    fn scan(&self, recover: bool) -> Result<Workspace> {
         let r = self.registry()?;
         let mut sessions = Vec::new();
+        let mut issues = Vec::new();
+        let mut notes = Vec::new();
+        if recover {
+            findings::quarantine(&self.root, &self.root, ".tmp-", &mut notes)?;
+        }
+        let mut capture = None;
         for p in &r.projects {
-            let dir = project_dir(p)?;
-            for entry in fs::read_dir(&dir).map_err(fail("Cannot list project sessions"))? {
-                let entry = entry.map_err(fail("Cannot inspect session entry"))?;
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else { continue };
-                // Staging directories are deliberately invisible until committed.
-                if !valid_id(name) {
-                    continue;
+            let scan = (|| -> Result<(Vec<Session>, Option<findings::CaptureState>)> {
+                let dir = project_dir(p)?;
+                if recover {
+                    findings::quarantine(&dir, &dir, ".pending-", &mut notes)?;
                 }
-                checked_dir(&entry.path())?;
-                let s: Session = read_json(&entry.path().join("session.json"))?;
-                if s.schema_version != SCHEMA
-                    || s.id != name
-                    || s.project_id != p.id
-                    || clean_label(&s.title)? != s.title
-                    || s.updated_at_unix < s.created_at_unix
-                    || s.updated_at_unix > MAX_TIMESTAMP
-                {
-                    return Err("Invalid session metadata; no data was reset".into());
+                let mut project_sessions = Vec::new();
+                let mut project_capture = None;
+                for entry in fs::read_dir(&dir).map_err(fail("Cannot list project sessions"))? {
+                    let entry = entry.map_err(fail("Cannot inspect session entry"))?;
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else { continue };
+                    if !valid_id(name) {
+                        continue;
+                    }
+                    checked_dir(&entry.path())?;
+                    let s: Session = read_json(&entry.path().join("session.json"))?;
+                    if s.schema_version != SCHEMA
+                        || s.id != name
+                        || s.project_id != p.id
+                        || clean_label(&s.title)? != s.title
+                        || s.updated_at_unix < s.created_at_unix
+                        || s.updated_at_unix > MAX_TIMESTAMP
+                    {
+                        return Err("Invalid session metadata; no data was reset".into());
+                    }
+                    if recover {
+                        findings::recover_session(&entry.path(), &s, &mut notes)?;
+                    }
+                    let state = findings::state_for_dir(&entry.path(), &s.id)?;
+                    if s.status == SessionStatus::Active {
+                        if project_capture.is_some() {
+                            return Err("Multiple active sessions detected".into());
+                        }
+                        project_capture = Some(state);
+                    } else if state.draft_count != 0 {
+                        return Err("Finalized session contains a pending draft".into());
+                    }
+                    project_sessions.push(s);
                 }
-                sessions.push(s);
+                Ok((project_sessions, project_capture))
+            })();
+            match scan {
+                Ok((mut ss, c)) => {
+                    if c.is_some() && capture.is_some() {
+                        return Err(
+                            "Multiple active sessions detected; resolve metadata before continuing"
+                                .into(),
+                        );
+                    }
+                    if c.is_some() {
+                        capture = c;
+                    }
+                    sessions.append(&mut ss);
+                }
+                Err(message) if recover => issues.push(ProjectIssue {
+                    project_id: p.id.clone(),
+                    message,
+                }),
+                Err(message) => return Err(message),
             }
         }
         sessions.sort_by(|a, b| {
@@ -285,33 +359,12 @@ impl Store {
                 .cmp(&a.created_at_unix)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        if sessions
-            .iter()
-            .filter(|s| s.status == SessionStatus::Active)
-            .count()
-            > 1
-        {
-            return Err(
-                "Multiple active sessions detected; resolve metadata before continuing".into(),
-            );
-        }
-        let capture =
-            if let Some(session) = sessions.iter().find(|s| s.status == SessionStatus::Active) {
-                let project = r
-                    .projects
-                    .iter()
-                    .find(|p| p.id == session.project_id)
-                    .ok_or("Unknown project")?;
-                Some(findings::state_for_dir(
-                    &project_dir(project)?.join(&session.id),
-                )?)
-            } else {
-                None
-            };
         Ok(Workspace {
             projects: r.projects,
             sessions,
             capture,
+            project_issues: issues,
+            recovery_notes: notes,
         })
     }
 
@@ -528,5 +581,25 @@ mod tests {
         )
         .unwrap();
         assert!(store.snapshot().unwrap().sessions.is_empty());
+    }
+    #[test]
+    fn unavailable_project_does_not_hide_healthy_history_but_blocks_writes() {
+        let tmp = Temp::new();
+        let (store, out) = tmp.setup();
+        let other = tmp.0.join("other");
+        private_dir(&other).unwrap();
+        let ws = store.create_project("Raycode", &out).unwrap();
+        let pid = ws.projects[0].id.clone();
+        store.create_project("CopperLid", &other).unwrap();
+        let ws = store.start_session(&pid, "Review").unwrap();
+        let sid = ws.active().unwrap().id.clone();
+        fs::rename(&other, tmp.0.join("moved")).unwrap();
+        let ws = store.recover_snapshot().unwrap();
+        assert_eq!(ws.project_issues.len(), 1);
+        assert_eq!(ws.active().unwrap().id, sid);
+        assert!(store.finalize_session(&sid).is_err());
+        fs::rename(tmp.0.join("moved"), &other).unwrap();
+        assert!(store.recover_snapshot().unwrap().project_issues.is_empty());
+        store.finalize_session(&sid).unwrap();
     }
 }

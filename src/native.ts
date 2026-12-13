@@ -1,4 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
+import {
+  getCurrentWindow,
+  type CloseRequestedEvent,
+} from "@tauri-apps/api/window";
 
 export interface RuntimeInfo {
   version: string;
@@ -30,6 +34,7 @@ export interface FindingInput {
 }
 
 export interface CaptureState {
+  draft_id: string | null;
   draft_count: number;
   findings_count: number;
   draft_input: FindingInput | null;
@@ -39,6 +44,8 @@ export interface WorkspaceSnapshot {
   projects: Project[];
   sessions: Session[];
   capture: CaptureState | null;
+  project_issues: { project_id: string; message: string }[];
+  recovery_notes: string[];
 }
 
 export function getRuntimeInfo(): Promise<RuntimeInfo> {
@@ -83,4 +90,22 @@ export function saveFinding(
 
 export function discardDraft(sessionId: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("discard_draft", { sessionId });
+}
+
+export function saveDraftText(
+  sessionId: string,
+  draftId: string,
+  input: FindingInput,
+): Promise<void> {
+  return invoke<void>("save_draft_text", { sessionId, draftId, input });
+}
+
+export function cancelCapture(): Promise<boolean> {
+  return invoke<boolean>("cancel_capture");
+}
+
+export function watchWindowClose(
+  handler: (event: CloseRequestedEvent) => void | Promise<void>,
+): Promise<() => void> {
+  return getCurrentWindow().onCloseRequested(handler);
 }
