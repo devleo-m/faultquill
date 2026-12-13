@@ -19,57 +19,57 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 ### FQ-001 — Project foundation documentation
 
 - [x] Establish README, architecture and roadmap.
-- [ ] Review boundaries, brand and local-first rules.
-- [ ] Establish integration branch and PR workflow.
+- [x] Review boundaries, brand and local-first rules.
+- [x] Establish integration branch and PR workflow.
 - [x] Accept documentation PR into `development`.
 
 Acceptance: three consistent documents; no unsupported claims of implementation. No application build or CI exists yet.
 
 ### FQ-002 — Local environment and capture proof of concept
 
-- [ ] Record Ubuntu version, architecture, desktop, X11/Wayland, monitors/scaling and installed Rust/Node/package manager versions.
-- [ ] Evaluate Snipflag at a recorded revision; inspect its license and offline behavior before reusing code or running untrusted binaries.
-- [ ] If unsuitable, test Flameshot CLI output, annotation/redaction, cancellation and repeated captures.
-- [ ] Validate shortcut or Ubuntu-configured shortcut fallback on the actual workstation.
-- [ ] Record evidence, known limitations, provider choice, license notices and setup requirements in architecture.
+- [ ] Record Ubuntu version, architecture, desktop, X11/Wayland, monitors/scaling and installed Rust/Node/package manager versions — not formally recorded.
+- [x] Evaluate Snipflag; found unsuitable — Flameshot chosen as provider.
+- [x] Test Flameshot CLI output, annotation/redaction, cancellation and repeated captures via proof of concept (`tools/capture-poc`).
+- [ ] Validate shortcut or Ubuntu-configured shortcut fallback on the actual workstation — pending FQ-008.
+- [x] Record provider choice, known limitations and setup requirements in architecture.
 
 Acceptance: an annotated PNG arrives through a reproducible path, cancellation does not create a finding, and both a desktop application and browser can be captured on the target environment. No full application scaffold before this decision.
 
 ### FQ-003 — Runnable desktop foundation and CI
 
-- [ ] Implement minimal Rust/Tauri + React/TypeScript scaffold (adapt proven upstream only if FQ-002 approves).
-- [ ] Integrate the approved SVG identity and Obsidian theme tokens; use an accessible foreground and focus styles.
-- [ ] Lock toolchain/dependency versions; create `.gitignore` including local QA outputs and secrets.
-- [ ] Confirm license holder and add license/third-party notices as appropriate.
-- [ ] Add initial Rust/frontend tests, formatting, lint, type checking and Linux GitHub Actions CI.
+- [x] Implement minimal Rust/Tauri + React/TypeScript scaffold.
+- [x] Integrate the approved SVG identity and Obsidian theme tokens; accessible foreground and focus styles.
+- [x] Lock toolchain/dependency versions; create `.gitignore`.
+- [ ] Confirm license holder and add license/third-party notices — not done.
+- [x] Add initial Rust/frontend tests, formatting, lint, type checking and Linux GitHub Actions CI.
 
 Acceptance: app launches locally; all mandatory gates pass; CI is green on the PR; no capture or external service is silently enabled.
 
 ### FQ-004 — Projects, sessions and basic desktop controls
 
-- [ ] Create/select local project and output root; start/finalize one active session.
-- [ ] Validate identifiers and state transitions; minimize/restore application; support tray or verified OS fallback.
-- [ ] Introduce minimal storage boundary and canonical session metadata.
-- [ ] Add state and UI tests.
+- [x] Create/select local project and output root; start/finalize one active session.
+- [x] Validate identifiers and state transitions; minimize/restore application.
+- [x] Introduce minimal storage boundary and canonical session metadata.
+- [x] Add state and UI tests.
 
 Acceptance: project and session can be created and reopened; invalid transitions and competing active sessions are rejected.
 
 ### FQ-005 — Capture and finding workflow
 
-- [ ] Connect selected provider via minimal Rust boundary; hide own window when appropriate.
-- [ ] Receive annotated PNG, validate it, and open compact description dialog.
-- [ ] Save required description with optional severity/category/expected behavior; allow multiple images.
-- [ ] Handle cancellation, provider failure, duplicate triggers and preserve pending draft.
-- [ ] Test with fake provider and real Ubuntu capture.
+- [x] Connect Flameshot via minimal Rust boundary; hide own window before capture.
+- [x] Receive annotated PNG, validate it, and open compact description dialog.
+- [x] Save required description with optional severity/category/expected behavior; allow multiple images.
+- [x] Handle cancellation, provider failure, duplicate triggers and preserve pending draft.
+- [x] Test with fake provider (automated); real Ubuntu capture pending FQ-008.
 
 Acceptance: capture → annotate → describe → save → resume works without manual file handling; failure does not lose earlier findings.
 
 ### FQ-006 — Reliable persistence and recovery
 
-- [ ] Implement staged commits, edit/delete recovery, one-writer policy, safe paths and versioned schema.
-- [ ] Recover active sessions and pending drafts after restart.
-- [ ] Handle malformed metadata, interrupted writes and disk/permission failures without silent data loss.
-- [ ] Ensure evidence remains private and redacted originals are not kept by default.
+- [x] Implement staged commits, edit/delete recovery, one-writer policy, safe paths and versioned schema.
+- [x] Recover active sessions and pending drafts after restart.
+- [x] Handle malformed metadata, interrupted writes and disk/permission failures without silent data loss.
+- [ ] Ensure evidence remains private and redacted originals are not kept by default — private directories implemented; Flameshot redaction behavior requires manual Ubuntu verification.
 
 Acceptance: integration tests cover successful and failed persistence, restart and recovery; previously committed findings remain readable.
 
@@ -112,3 +112,29 @@ Each task delivery must contain scope, full files or explicit removals, manual c
 ## FQ-006-R2 acceptance
 
 - BUG-003/004/005/006/007/008/009: autosave, capture cancellation/deadline, quarantine, evidence validation, persistent sequence, edit guards and documentation. FQ-007 retains report rendering and preview; edit/delete are already implemented. FQ-008 retains global shortcut and performance measurements. All gates and manual Ubuntu checks must pass before accepting R2.
+
+### Testes implementados (30 Rust · 28 frontend)
+
+Cobertura principal entregue com R2:
+
+- Autosave debounce e flush antes de cada ação
+- Restauração de texto do `draft.json` após reinício
+- UUID de rascunho estável; UUID antigo rejeitado após descarte
+- Artefatos `.tmp-` movidos para `.recovery` na recuperação
+- Tombstone `.deleted-UUID` legado preservado em `.recovery` e ID reservado
+- PNG corrompido e dimensões divergentes bloqueiam recuperação
+- IDs monotônicos mantidos após exclusão + reinício
+- Edição isolada: capture e finalize bloqueados; close recusado
+
+### Testes complementares adicionados (gap analysis pós-entrega)
+
+- **Falha de autosave no fechamento impede o encerramento** — `saveDraftText` rejeita → `event.preventDefault()` chamado (`Workspace.test.tsx`)
+- **Rascunho pendente oculta controles de edição** — botões Edit/Delete não renderizados enquanto `draft_count > 0` (`Workspace.test.tsx`)
+- **Descarte preserva em `.recovery`** — `.draft/` renomeado para `.recovery/discarded-{uuid}/` com evidência intacta (`findings.rs`)
+- **Exclusão preserva em `.recovery`** — `findings/FQ-001/` renomeado para `.recovery/deleted-FQ-001-{uuid}/` com `finding.json` válido (`findings.rs`)
+
+### Ainda requer verificação manual no Ubuntu
+
+- Comportamento real do Flameshot com daemon de overlay (Escape, saída não-zero)
+- Fechamento da janela Tauri (`watchWindowClose` não exercitado pelo runtime de testes)
+- Redação de informações sensíveis antes de aceitar capturas
