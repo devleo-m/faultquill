@@ -11,29 +11,36 @@ interface Props {
   initial: FindingInput | null;
   count: number;
   disabled: boolean;
+  onChange?: (input: FindingInput) => void;
+  editLabel?: string;
+  cancelDisabled?: boolean;
   onSave: (input: FindingInput, resume: boolean) => void;
   onDiscard: () => void;
-  editLabel?: string;
 }
 export default function FindingForm({
   initial,
   count,
   disabled,
+  onChange,
   onSave,
   onDiscard,
   editLabel,
+  cancelDisabled,
 }: Props) {
   const [input, setInput] = useState<FindingInput>(() => initial ?? empty);
   const [confirm, setConfirm] = useState(false);
-  const set = (field: keyof FindingInput, value: string) =>
-    setInput((old) => ({ ...old, [field]: value }));
+  const set = (field: keyof FindingInput, value: string) => {
+    const next = { ...input, [field]: value };
+    setInput(next);
+    onChange?.(next);
+  };
   const valid =
     input.description.trim().length > 0 &&
     new TextEncoder().encode(input.description).length <= 16 * 1024 &&
     new TextEncoder().encode(input.expected).length <= 16 * 1024;
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!disabled && !confirm && valid) onSave(input, true);
+    if (!disabled && !confirm && valid) onSave(input, !editLabel);
   }
   return (
     <form
@@ -109,7 +116,7 @@ export default function FindingForm({
             <button
               type="button"
               className="secondary"
-              disabled={disabled}
+              disabled={cancelDisabled}
               onClick={onDiscard}
             >
               Cancel editing
@@ -140,7 +147,10 @@ export default function FindingForm({
             )}
             {confirm && (
               <>
-                <span>Discard these screenshots and this draft?</span>
+                <span>
+                  Discard this draft from the session? A private recovery copy
+                  is retained.
+                </span>
                 <button type="button" disabled={disabled} onClick={onDiscard}>
                   Confirm discard
                 </button>

@@ -10,6 +10,8 @@ fn main() {
             "capture_evidence",
             "save_finding",
             "discard_draft",
+            "cancel_capture",
+            "save_draft_text",
             "update_finding",
             "delete_finding",
         ]),

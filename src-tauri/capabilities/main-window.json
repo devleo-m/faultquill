@@ -13,6 +13,11 @@
     "allow-capture-evidence",
     "allow-save-finding",
     "allow-discard-draft",
+    "allow-cancel-capture",
+    "allow-save-draft-text",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy",
     "allow-update-finding",
     "allow-delete-finding"
   ]
