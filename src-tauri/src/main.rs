@@ -311,6 +311,87 @@ fn minimize_window(window: tauri::WebviewWindow) -> CommandResult<()> {
         .map_err(|_| "Cannot minimize window; use the desktop window controls".into())
 }
 
+#[tauri::command]
+async fn review_session(
+    app: tauri::AppHandle,
+    project_id: String,
+    session_id: String,
+) -> CommandResult<workspace::findings::reports::SessionReview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate.try_lock().map_err(|_| "Workspace is busy")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| {
+            store.review_session(&project_id, &session_id)
+        })
+    })
+    .await
+    .map_err(|_| "Review task failed".to_string())?
+}
+
+#[tauri::command]
+async fn regenerate_report(
+    app: tauri::AppHandle,
+    project_id: String,
+    session_id: String,
+) -> CommandResult<workspace::findings::reports::SessionReview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate.try_lock().map_err(|_| "Workspace is busy")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| {
+            store.regenerate_report(&project_id, &session_id)
+        })
+    })
+    .await
+    .map_err(|_| "Report task failed".to_string())?
+}
+
+#[tauri::command]
+async fn evidence_preview(
+    app: tauri::AppHandle,
+    project_id: String,
+    session_id: String,
+    finding_id: Option<String>,
+    draft_id: Option<String>,
+    index: usize,
+) -> CommandResult<Vec<u8>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate.try_lock().map_err(|_| "Workspace is busy")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| {
+            store.evidence_preview(
+                &project_id,
+                &session_id,
+                finding_id.as_deref(),
+                draft_id.as_deref(),
+                index,
+            )
+        })
+    })
+    .await
+    .map_err(|_| "Preview task failed".to_string())?
+}
+
+#[tauri::command]
+async fn open_session_folder(
+    app: tauri::AppHandle,
+    project_id: String,
+    session_id: String,
+) -> CommandResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate.try_lock().map_err(|_| "Workspace is busy")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| {
+            store.open_session_folder(&project_id, &session_id)
+        })
+    })
+    .await
+    .map_err(|_| "File manager task failed".to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -335,7 +416,11 @@ fn main() {
             cancel_capture,
             save_draft_text,
             update_finding,
-            delete_finding
+            delete_finding,
+            review_session,
+            regenerate_report,
+            evidence_preview,
+            open_session_folder
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill desktop application");

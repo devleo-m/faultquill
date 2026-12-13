@@ -17,6 +17,7 @@ import {
   type WorkspaceSnapshot,
 } from "./native";
 import FindingForm from "./FindingForm";
+import SessionReview from "./SessionReview";
 import { useDraftAutosave } from "./useDraftAutosave";
 
 function message(error: unknown): string {
@@ -254,7 +255,7 @@ export default function Workspace() {
       )}
       {!!data?.recovery_notes.length && (
         <div role="status">
-          <strong>Recovery artifacts preserved</strong>
+          <strong>Workspace recovery and report notices</strong>
           <ul>
             {data.recovery_notes.map((note, i) => (
               <li key={i}>{note}</li>
@@ -620,6 +621,11 @@ export default function Workspace() {
               )}
             </form>
           )}
+          <SessionReview
+            data={data}
+            disabled={busy || stale || confirm || !!editing || !!deleteConfirm}
+            run={run}
+          />
           <div className="workspace-history">
             <h2>Session history</h2>
             {data.sessions.length === 0 ? (

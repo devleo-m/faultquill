@@ -1,3 +1,6 @@
+#[path = "reports.rs"]
+pub mod reports;
+
 use super::*;
 use crate::capture::{validate_png, CaptureProvider, MAX_PNG};
 
@@ -614,6 +617,7 @@ impl Store {
         sync_dir(&findings)?;
         sync_dir(&dir)?;
         self.snapshot()
+            .map(|ws| reports::after_change(ws, session_id))
     }
 
     pub fn update_finding(
@@ -636,6 +640,7 @@ impl Store {
         f.input = clean_input(input)?;
         atomic_json(&path, &f)?;
         self.snapshot()
+            .map(|ws| reports::after_change(ws, session_id))
     }
 
     pub fn delete_finding(&self, session_id: &str, finding_id: &str) -> Result<Workspace> {
@@ -657,6 +662,7 @@ impl Store {
         sync_dir(&recovery)?;
         sync_dir(&findings)?;
         self.snapshot()
+            .map(|ws| reports::after_change(ws, session_id))
     }
 
     pub fn discard_draft(&self, session_id: &str) -> Result<Workspace> {

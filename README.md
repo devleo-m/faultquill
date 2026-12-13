@@ -23,7 +23,7 @@
 
 FaultQuill is a desktop application that streamlines manual QA sessions. Instead of juggling screenshot tools, image editors, text files, and file managers, the tester works in one place: capture a region of the screen, annotate it, describe the problem, save the finding, and immediately resume testing.
 
-Markdown report generation with relative image links is planned for FQ-007; the current implementation stores JSON metadata and PNG evidence.
+FQ-007 implements derived Markdown reports with relative image links from canonical JSON and PNG evidence.
 
 **Key properties:**
 
@@ -196,3 +196,8 @@ MIT. See [LICENSE](LICENSE).
 ## FQ-006-R2 — Recovery and editing
 
 Draft input uses a 500 ms debounce, stable draft UUID and atomic metadata. Ordinary close attempts to flush new-finding text; unsaved edits of committed findings must be saved or explicitly cancelled before closing. Capture has a five-minute deadline and explicit cancellation of the launched child. Unknown nonzero exits remain ambiguous and require local verification. Startup/reload validates registered sessions and decoded PNGs. Unavailable or damaged projects are identified; all mutations remain disabled until recovery succeeds. Recognized interrupted artifacts, explicitly deleted findings and discarded drafts are retained privately in .recovery for manual review. This is not secure erasure. The per-session finding-sequence.json high-water mark reserves IDs before publication and deletion. Migration starts from the highest ID still observable in live findings or valid legacy deletion artifacts; IDs permanently erased by an older version cannot be reconstructed. Reports, preview, global shortcut and package validation remain pending. No CI or manual acceptance is claimed for R2 until verified.
+
+
+## FQ-007 — Reports and review
+
+FQ-007 generates a deterministic `REPORT.md` when a session is created, a finding is committed/edited/deleted, and a session is finalized. Reload regenerates missing or stale reports after successful recovery; report generation never rolls back a committed finding. The Session review & report panel reads active and finalized sessions, exposes report status, offers manual regeneration, opens the session directory with the local desktop file manager, and previews individual images on demand. The preview is a maximum 384-pixel-edge thumbnail, not the original evidence. It is generated in memory and not persisted. The report only includes committed findings and relative links. To share a report, copy `REPORT.md` and the `findings/` directory together; do not include `.draft`, `.recovery`, app-data or unpublished artifacts. Inspect evidence for sensitive content before sharing. No cloud, extra dependencies or automatic upload is introduced. FQ-007 CI and local acceptance remain pending until verified. FQ-006-R2 CI passed on PR #15 and development; its real Ubuntu acceptance remains unverified in the repository.

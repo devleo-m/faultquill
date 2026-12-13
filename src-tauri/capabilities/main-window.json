@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Allow narrow workspace, capture, finding and runtime commands in the local main window.",
+  "description": "Allow narrow local workspace, capture, finding, review and report commands.",
   "windows": ["main"],
   "permissions": [
     "allow-runtime-info",
@@ -19,6 +19,10 @@
     "core:event:allow-unlisten",
     "core:window:allow-destroy",
     "allow-update-finding",
-    "allow-delete-finding"
+    "allow-delete-finding",
+    "allow-review-session",
+    "allow-regenerate-report",
+    "allow-evidence-preview",
+    "allow-open-session-folder"
   ]
 }

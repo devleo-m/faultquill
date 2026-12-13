@@ -280,7 +280,7 @@ impl Store {
             Ok(ws) => !ws.project_issues.is_empty(),
             Err(_) => true,
         });
-        result
+        result.map(findings::reports::after_recovery)
     }
 
     fn scan(&self, recover: bool) -> Result<Workspace> {
@@ -431,6 +431,7 @@ impl Store {
         fs::rename(&stage, &destination).map_err(fail("Cannot publish session"))?;
         sync_dir(&dir)?;
         self.snapshot()
+            .map(|ws| findings::reports::after_change(ws, &session.id))
     }
 
     pub fn finalize_session(&self, session_id: &str) -> Result<Workspace> {
@@ -458,6 +459,7 @@ impl Store {
         s.updated_at_unix = now()?.max(s.updated_at_unix);
         atomic_json(&dir.join("session.json"), &s)?;
         self.snapshot()
+            .map(|ws| findings::reports::after_change(ws, session_id))
     }
 }
 
