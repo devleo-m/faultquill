@@ -1,14 +1,28 @@
-# FaultQuill
+<div align="center">
+  <img src="./assets/brand/faultquill-logo.svg" alt="FaultQuill" width="600" />
 
-**Capture. Annotate. Report.**
+  <br/>
+  <br/>
 
-FaultQuill is a local-first desktop quality assurance tool for developers who need to turn manual testing sessions into actionable, visual reports. It is designed to work across desktop applications, not only websites, and to produce portable evidence for human reviewers and coding agents.
+  **Capture. Annotate. Report.**
 
-> Project status: planning. The first supported environment will be the maintainer's Ubuntu workstation. No working application, performance benchmark, or supported release is claimed yet.
+  A local-first desktop QA tool for developers who need to turn manual testing sessions into actionable, visual reports.
+
+  <br/>
+
+  ![Status](https://img.shields.io/badge/status-planning-A78BFA?style=flat-square&labelColor=18171C)
+  ![Platform](https://img.shields.io/badge/platform-Ubuntu-F5F3FA?style=flat-square&labelColor=35313F)
+  ![License](https://img.shields.io/badge/license-MIT%20proposed-A78BFA?style=flat-square&labelColor=18171C)
+
+</div>
+
+---
+
+> **Project status: planning.** The first supported environment will be the maintainer's Ubuntu workstation. No working application, performance benchmark, or supported release is claimed yet.
 
 ## Why FaultQuill?
 
-Testing an application should not require repeatedly switching between screenshot tools, image editors, text editors, and file managers. FaultQuill aims to keep that workflow in one place: capture a problem, annotate it, describe it, save it, and resume testing.
+Testing an application should not require repeatedly switching between screenshot tools, image editors, text editors, and file managers. FaultQuill keeps that workflow in one place: capture a problem, annotate it, describe it, save it, and resume testing.
 
 The initial purpose is to accelerate manual QA for Raycode and CopperLid. It is a small supporting tool, not a replacement for automated tests, an issue tracker, or a full test management platform.
 
@@ -71,7 +85,7 @@ Reports remain on the machine. Keep their directories together when sharing with
 
 ## Visual identity
 
-The approved identity is FaultQuill: a quill combined with capture-frame corners. The Obsidian palette uses `#18171C` (60%, dominant), `#35313F` (30%, secondary), and `#A78BFA` (10%, accent). Neutral foreground colors and accessible light-theme variants are allowed. SVG assets should support transparent light and dark variants and a standalone icon.
+The approved identity is FaultQuill: a quill combined with capture-frame corners. The Obsidian palette uses `#18171C` (60%, dominant), `#35313F` (30%, secondary), and `#A78BFA` (10%, accent). Neutral foreground colors and accessible light-theme variants are allowed. SVG assets support transparent light and dark variants and a standalone icon.
 
 ## Development
 
