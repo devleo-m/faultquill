@@ -29,9 +29,16 @@ export interface FindingInput {
   severity: string;
 }
 
+export interface CommittedFinding {
+  id: string;
+  input: FindingInput;
+  evidence_count: number;
+  created_at_unix: number;
+}
+
 export interface CaptureState {
   draft_count: number;
-  findings_count: number;
+  findings: CommittedFinding[];
   draft_input: FindingInput | null;
 }
 
@@ -83,4 +90,23 @@ export function saveFinding(
 
 export function discardDraft(sessionId: string): Promise<WorkspaceSnapshot> {
   return invoke<WorkspaceSnapshot>("discard_draft", { sessionId });
+}
+
+export function updateFinding(
+  sessionId: string,
+  findingId: string,
+  input: FindingInput,
+): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("update_finding", {
+    sessionId,
+    findingId,
+    input,
+  });
+}
+
+export function deleteFinding(
+  sessionId: string,
+  findingId: string,
+): Promise<WorkspaceSnapshot> {
+  return invoke<WorkspaceSnapshot>("delete_finding", { sessionId, findingId });
 }

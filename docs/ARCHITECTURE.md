@@ -6,7 +6,7 @@ Last updated: 2026-12-13.
 
 ## 1. Goals and constraints
 
-FaultQuill captures visual evidence from an operating-system desktop, associates it with human-written findings, and produces a portable QA report. It must shorten manual QA for Raycode and CopperLid. It must not require a browser extension, inject code into the application under test, depend on a backend service, or introduce external service charges.
+FaultQuill captures visual evidence from an operating-system desktop, associates it with human-written findings, and produces a portable QA report. It must shorten manual QA sessions for desktop and browser applications. It must not require a browser extension, inject code into the application under test, depend on a backend service, or introduce external service charges.
 
 Optimize for a short implementation, low idle resource usage, reliable local writes, and a fast human workflow. Do not build abstractions for unapproved platforms or formats. Ubuntu version, architecture, desktop environment, display server, monitor arrangement and installed tools are unknown until FQ-002.
 
@@ -127,7 +127,7 @@ The UI needs only a project/session screen, a compact finding dialog, and a revi
 Markdown is generated deterministically using stable finding order. Preserve user-authored descriptions as text, escape Markdown-sensitive metadata as needed, use relative forward-slash image links and never generate executable HTML from untrusted text. Do not invent steps to reproduce, severity or expected behavior. Fields not supplied are omitted or marked as unspecified. Do not collect application titles, URLs, console logs or system information automatically beyond the explicitly documented capture metadata.
 
 ```markdown
-# QA Report — Raycode
+# QA Report — My Project
 
 - Session: Dashboard review
 - Status: Active
@@ -189,7 +189,7 @@ Reference: [Tauri GitHub pipeline](https://v2.tauri.app/distribute/pipelines/git
 
 ## 12. Definition of done
 
-A task has a defined scope, complete file changes, appropriate tests, local quality-gate evidence, updated documentation where behavior changes, and a reviewable PR to the intended branch. It is not considered merged until the maintainer confirms the actual PR merge. The MVP is accepted only after a real Raycode or CopperLid session is captured, annotated, saved, reopened and delivered with working image links on the maintainer's Ubuntu workstation. Stop feature expansion after that milestone.
+A task has a defined scope, complete file changes, appropriate tests, local quality-gate evidence, updated documentation where behavior changes, and a reviewable PR to the intended branch. It is not considered merged until the maintainer confirms the actual PR merge. The MVP is accepted only after a real QA session on a desktop application is captured, annotated, saved, reopened and delivered with working image links on the maintainer's Ubuntu workstation. Stop feature expansion after that milestone.
 
 
 ## FQ-004 implementation boundary

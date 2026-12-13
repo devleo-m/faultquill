@@ -12,6 +12,8 @@
     "allow-minimize-window",
     "allow-capture-evidence",
     "allow-save-finding",
-    "allow-discard-draft"
+    "allow-discard-draft",
+    "allow-update-finding",
+    "allow-delete-finding"
   ]
 }

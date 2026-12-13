@@ -10,6 +10,7 @@ use workspace::{
     Store, Workspace,
 };
 
+
 #[derive(Debug, Serialize)]
 struct RuntimeInfo {
     version: &'static str,
@@ -155,6 +156,43 @@ async fn discard_draft(app: tauri::AppHandle, session_id: String) -> CommandResu
 }
 
 #[tauri::command]
+async fn update_finding(
+    app: tauri::AppHandle,
+    session_id: String,
+    finding_id: String,
+    input: FindingInput,
+) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.update_finding(&session_id, &finding_id, input))
+    })
+    .await
+    .map_err(|_| "Update task failed; reload workspace".to_string())?
+}
+
+#[tauri::command]
+async fn delete_finding(
+    app: tauri::AppHandle,
+    session_id: String,
+    finding_id: String,
+) -> CommandResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let gate = app.state::<CaptureGate>();
+        let _guard = gate
+            .try_lock()
+            .map_err(|_| "A capture or finding operation is already running")?;
+        let state = app.state::<ManagedStore>();
+        with_store(&state, |store| store.delete_finding(&session_id, &finding_id))
+    })
+    .await
+    .map_err(|_| "Delete task failed; reload workspace".to_string())?
+}
+
+#[tauri::command]
 fn minimize_window(window: tauri::WebviewWindow) -> CommandResult<()> {
     window
         .minimize()
@@ -180,7 +218,9 @@ fn main() {
             minimize_window,
             capture_evidence,
             save_finding,
-            discard_draft
+            discard_draft,
+            update_finding,
+            delete_finding
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill desktop application");

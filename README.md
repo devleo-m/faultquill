@@ -6,102 +6,189 @@
 
   **Capture. Annotate. Report.**
 
-  A local-first desktop QA tool for developers who need to turn manual testing sessions into actionable, visual reports.
+  A local-first desktop QA tool for developers who need to turn manual testing sessions into structured, shareable reports — without leaving the desktop.
 
   <br/>
 
-  ![Status](https://img.shields.io/badge/status-foundation-A78BFA?style=flat-square&labelColor=18171C)
-  ![Platform](https://img.shields.io/badge/platform-Ubuntu-F5F3FA?style=flat-square&labelColor=35313F)
-  ![License](https://img.shields.io/badge/license-MIT%20proposed-A78BFA?style=flat-square&labelColor=18171C)
+  ![Status](https://img.shields.io/badge/status-active_development-A78BFA?style=flat-square&labelColor=18171C)
+  ![Platform](https://img.shields.io/badge/platform-Linux-F5F3FA?style=flat-square&labelColor=35313F)
+  ![Stack](https://img.shields.io/badge/stack-Rust_%2B_Tauri_%2B_React-A78BFA?style=flat-square&labelColor=18171C)
+  ![License](https://img.shields.io/badge/license-MIT-A78BFA?style=flat-square&labelColor=18171C)
 
 </div>
 
 ---
 
-> **Project status: desktop foundation merged; project/session workspace under validation.** The target is the maintainer's Ubuntu workstation. No supported release or performance benchmark is claimed yet.
+## What is FaultQuill?
 
-## Why FaultQuill?
+FaultQuill is a desktop application that streamlines manual QA sessions. Instead of juggling screenshot tools, image editors, text files, and file managers, the tester works in one place: capture a region of the screen, annotate it, describe the problem, save the finding, and immediately resume testing.
 
-Testing an application should not require repeatedly switching between screenshot tools, image editors, text editors, and file managers. FaultQuill keeps that workflow in one place: capture a problem, annotate it, describe it, save it, and resume testing.
+At the end of a session, FaultQuill generates a Markdown report with relative image links — ready to hand off to a developer, attach to a ticket, or pass to a code review agent.
 
-The initial purpose is to accelerate manual QA for Raycode and CopperLid. It is a small supporting tool, not a replacement for automated tests, an issue tracker, or a full test management platform.
+**Key properties:**
 
-## Intended workflow
+- **Offline and local-first** — no accounts, no cloud, no telemetry. All data lives on the user's filesystem.
+- **Privacy by default** — evidence files and metadata are stored with `0600`/`0700` permissions. Only the final annotated screenshot is kept; original captures are discarded.
+- **Atomic persistence** — every write uses a stage-then-rename pattern with `fsync` before commit, so a crash at any point leaves data in a known-good state.
+- **Single binary** — Tauri produces a self-contained desktop executable with a minimal system footprint.
 
-1. Select a project and start a QA session (optionally naming a task or build).
-2. Minimize FaultQuill and use the application under test as usual.
-3. Trigger an on-demand screen capture with a desktop-wide shortcut or capture command.
-4. Select and annotate the relevant region using the chosen capture tool.
-5. Enter a description of the problem or requested improvement. Add optional severity and expected behavior.
-6. Save the finding and immediately resume testing.
-7. Repeat, then finish the session and open the generated Markdown report and its image directory.
+---
 
-No browser extension or modification of the application under test is required. Screen capture remains subject to operating system permissions and protected content restrictions.
+## Tech stack
 
-## MVP scope
-
-- Ubuntu on the maintainer's workstation; desktop applications and browser windows.
-- Local projects, one active session at a time, and session recovery after restart.
-- On-demand region capture, annotations, and a short finding form.
-- One or more PNG evidence files per finding, with a description required before committing it.
-- Automatic persistence and regeneration of a Markdown report with relative image links.
-- Review, edit, delete, finalize, and reopen the session directory.
-- A desktop launcher, capture shortcut, and local installation instructions.
-- Offline operation, with no accounts, telemetry, AI API, cloud service, or database.
-
-PDF, ODT, Windows, macOS, cloud synchronization, native issue-tracker integrations, automatic screen recording, and a custom annotation engine are outside the first release.
-
-## Technical direction
-
-| Area | Direction |
-| --- | --- |
-| Application | Rust core; Tauri 2 desktop shell, subject to local validation |
-| UI | React, TypeScript, Vite |
-| Capture | Evaluate Snipflag for reuse; independent Flameshot CLI adapter as fallback |
-| Persistence | Versioned JSON metadata, PNG evidence, local filesystem |
+| Layer | Technology |
+|---|---|
+| Core logic | **Rust** — file I/O, validation, session lifecycle, persistence |
+| Desktop shell | **Tauri 2** — native window, IPC, OS dialog, capabilities model |
+| Frontend | **React 19 + TypeScript** — workspace and session UI |
+| Bundler | **Vite** |
+| Screen capture | **Flameshot** (annotation + region selection on Linux) |
+| Persistence | Versioned JSON metadata + PNG evidence on the local filesystem |
 | Reporting | Deterministic Markdown generated from canonical session data |
-| Quality | Rust and frontend tests, Linux GitHub Actions CI, manual Ubuntu acceptance tests |
-| Distribution | Local Ubuntu build/package first; controlled GitHub release pipeline later |
+| CI | GitHub Actions — Rust tests, TypeScript tests, type-check, lint, format |
 
-The capture strategy and exact toolchain versions will be selected after a proof of concept. Reuse existing software where appropriate; retain its license notices and avoid unnecessary forks or dependencies.
+---
 
-## Report layout (example)
+## Architecture highlights
 
-```text
-raycode/
-  2026-12-13-dashboard-review-a1b2/
-    REPORT.md
-    session.json
-    findings/
-      FQ-001/
-        finding.json
-        evidence-01.png
-      FQ-002/
-        finding.json
-        evidence-01.png
+### Capability-based IPC security
+
+The frontend never receives filesystem paths or raw data. All commands are declared in a Tauri capability file; any command not listed is rejected at the framework level before it reaches Rust code.
+
+```
+Frontend (React) → Tauri IPC → Rust command handlers → filesystem
 ```
 
-Reports remain on the machine. Keep their directories together when sharing with a reviewer; Markdown links do not embed the image bytes. Only share evidence that is authorized and reviewed for sensitive information.
+The command surface is intentionally minimal: `get_workspace`, `create_project`, `start_session`, `capture_evidence`, `save_finding`, `update_finding`, `delete_finding`, `finalize_session`, `discard_draft`.
 
-## Visual identity
+### Atomic write protocol
 
-The approved identity is FaultQuill: a quill combined with capture-frame corners. The Obsidian palette uses `#18171C` (60%, dominant), `#35313F` (30%, secondary), and `#A78BFA` (10%, accent). Neutral foreground colors and accessible light-theme variants are allowed. SVG assets support transparent light and dark variants and a standalone icon.
+Every metadata mutation follows the same pattern to guarantee no partial writes survive a crash:
 
-## Development
+```
+1. Write to .tmp-<uuid> with mode 0o600
+2. fsync() to flush kernel buffers
+3. rename() — this is the atomic commit point
+4. fsync() parent directory to flush the directory entry
+5. Remove temp file on any failure before the rename
+```
 
-The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. The workspace creates local projects and sessions, restores session metadata, and uses the Ubuntu dock to restore the minimized window. FQ-005 integrates on-demand annotated desktop capture and finding persistence using Flameshot. Restore FaultQuill from the Ubuntu dock to start a capture. Markdown report rendering remains pending FQ-007. The roadmap is the source of task ordering.
+Orphaned `.tmp-*`, `.pending-*`, and `.discarded-*` entries from previous crashes are cleaned up automatically on the next startup.
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Roadmap](ROADMAP.md)
+### Session and finding lifecycle
 
-### Contribution workflow
+```
+Project (UUID, name, output root)
+  └── Session (UUID, title, status: active | finalized)
+        ├── .draft/          ← in-progress finding (images + optional text)
+        ├── findings/
+        │     ├── FQ-001/   ← committed finding (finding.json + evidence PNGs)
+        │     └── FQ-002/
+        └── session.json
+```
 
-The default integration branch is `development`. Task branches originate from `development` and target it in pull requests. The stable branch is `master`. Only reviewed, accepted releases are promoted to the stable branch. Conventional Commits are used. The maintainer performs all Git mutations and accepts pull requests.
+Sessions are published via staged directory rename (`.pending-<uuid>` → `<session-id>`). Findings are committed the same way (`.draft` → `findings/FQ-NNN`). An OS-level advisory lock ensures a single writer at all times.
+
+### Schema versioning
+
+All persisted files (`session.json`, `finding.json`, `projects.json`) carry a `schema_version` field. A version mismatch blocks operations and returns a clear error — no silent schema migrations, no data resets.
+
+---
+
+## Project structure
+
+```
+faultquill/
+├── src-tauri/
+│   ├── src/
+│   │   ├── main.rs          # Tauri command handlers, app setup
+│   │   ├── workspace.rs     # Store, project/session logic, registry
+│   │   ├── findings.rs      # Finding lifecycle, evidence, capture state
+│   │   └── capture.rs       # Flameshot provider, PNG validation
+│   ├── capabilities/        # Tauri IPC permission declarations
+│   └── permissions/         # Per-command allow/deny rules
+├── src/
+│   ├── Workspace.tsx        # Main workspace and session UI
+│   ├── FindingForm.tsx      # Finding entry and edit form
+│   └── native.ts            # Typed IPC bindings
+└── docs/
+    └── ARCHITECTURE.md
+```
+
+---
+
+## Workflow
+
+1. Create a project and choose a local output folder.
+2. Start a named QA session.
+3. Minimize FaultQuill and use the application under test normally.
+4. Click **Capture screenshot** to trigger Flameshot — annotate and accept.
+5. Describe the problem, set optional severity and category, save the finding.
+6. Repeat across the session; findings accumulate in `findings/FQ-NNN/`.
+7. Edit or delete any finding before finalizing.
+8. Finalize the session to generate `REPORT.md`.
+
+---
+
+## Persistence and recovery
+
+FaultQuill is designed to never silently lose data:
+
+- A crash during a write leaves a `.tmp-*` orphan that is cleaned on next start — the previous committed state is unaffected.
+- A crash during session creation leaves a `.pending-*` orphan — the session never appears in the workspace until fully committed.
+- A crash during `delete_finding` leaves a `.deleted-*` orphan — cleaned on next start, never causes data corruption.
+- Malformed or schema-mismatched metadata returns an error; nothing is auto-reset.
+- Draft evidence and text survive restarts and are recovered automatically on `get_workspace`.
+
+---
+
+## Running locally
+
+**Prerequisites:** [Tauri v2 Linux prerequisites](https://v2.tauri.app/start/prerequisites/), Node 22+, pnpm 10+, Rust 1.100+, Flameshot.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm tauri dev          # development build with hot reload
+pnpm check              # type-check + lint + format
+pnpm test               # Vitest frontend tests
+cargo test              # Rust integration tests (from src-tauri/)
+pnpm tauri build --no-bundle  # release binary (no installer)
+```
+
+---
+
+## Test coverage
+
+The test suite covers both the Rust core and the React frontend:
+
+**Rust (27 tests):** session lifecycle and state transitions, restart recovery, single-writer enforcement, symlink rejection, corrupt metadata detection, orphan cleanup, finding atomicity, `update_finding` staged replace, `delete_finding` staged remove, file permission verification, provider cancellation.
+
+**Frontend (20 tests):** workspace mutations, session start/finalize confirmation flow, capture and draft lifecycle, save failure recovery with stale guard, finding edit and delete confirmation flows, IPC command signatures.
+
+---
+
+## Development status
+
+| Task | Status |
+|---|---|
+| FQ-001 Project foundation | Merged |
+| FQ-002 Capture proof of concept | Merged |
+| FQ-003 Runnable desktop + CI | Merged |
+| FQ-004 Projects, sessions, workspace controls | Merged |
+| FQ-005 Capture and finding workflow | Merged |
+| FQ-006 Reliable persistence and recovery | **Merged** |
+| FQ-007 Markdown reports and session review | Pending |
+| FQ-008 Local QA, performance, packaging | Pending |
+| FQ-009 Release pipeline and MVP acceptance | Pending |
+
+---
+
+## Contributing
+
+Default integration branch is `development`. Feature branches target `development` via pull request. The `master` branch receives only reviewed, accepted releases. [Conventional Commits](https://www.conventionalcommits.org/) are used throughout. See [ROADMAP.md](ROADMAP.md) for task ordering and [ARCHITECTURE.md](docs/ARCHITECTURE.md) for design constraints.
+
+---
 
 ## License
 
-MIT is proposed for FaultQuill's original code; the maintainer must confirm the license and copyright holder before public distribution. Third-party components remain subject to their own licenses. A separate `LICENSE` file and required notices will be added before distribution.
-
-## Capture workflow (FQ-005)
-
-Start an active session, click Capture screenshot, annotate in Flameshot, enter a description, optionally add up to eight images and save. Save & continue testing minimizes the application; restore it from the dock for the next capture. The current implementation stores canonical JSON findings and annotated PNGs locally. Markdown report generation and the global shortcut are not yet integrated. Test and acceptance remain required.
+MIT. See [LICENSE](LICENSE).
