@@ -134,8 +134,22 @@ fn run_measure_idle(args: MeasureIdleArgs) -> Result<(), String> {
         return Err("--seconds must be between 5 and 600".into());
     }
 
-    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as f64;
-    let page = unsafe { libc::sysconf(libc::_SC_PAGE_SIZE) } as f64;
+    let ticks = {
+        let v = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        if v <= 0 {
+            return Err(
+                "cannot determine clock ticks per second (sysconf SC_CLK_TCK failed)".into(),
+            );
+        }
+        v as f64
+    };
+    let page = {
+        let v = unsafe { libc::sysconf(libc::_SC_PAGE_SIZE) };
+        if v <= 0 {
+            return Err("cannot determine page size (sysconf SC_PAGE_SIZE failed)".into());
+        }
+        v as f64
+    };
     let display_server = env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into());
 
     let mut prev_table = read_proc_table();
@@ -244,10 +258,7 @@ fn p95_nearest_rank(sorted: &[f64]) -> f64 {
     sorted[idx]
 }
 
-fn run_summarize_latency(args: SummarizeLatencyArgs) -> Result<(), String> {
-    let content = fs::read_to_string(&args.csv_file)
-        .map_err(|e| format!("cannot read {}: {e}", args.csv_file))?;
-
+fn summarize_csv(content: &str) -> Result<serde_json::Value, String> {
     let mut lines = content.lines();
     let header = lines.next().ok_or("CSV is empty")?;
     let cols: Vec<&str> = header.split(',').map(str::trim).collect();
@@ -302,12 +313,18 @@ fn run_summarize_latency(args: SummarizeLatencyArgs) -> Result<(), String> {
         })
     };
 
-    let out = serde_json::json!({
+    Ok(serde_json::json!({
         "trials": capture_vals.len(),
         "p95_method": "nearest rank",
         "capture_to_form_ms": summarize(&capture_vals),
         "save_to_report_ms": summarize(&save_vals),
-    });
+    }))
+}
+
+fn run_summarize_latency(args: SummarizeLatencyArgs) -> Result<(), String> {
+    let content = fs::read_to_string(&args.csv_file)
+        .map_err(|e| format!("cannot read {}: {e}", args.csv_file))?;
+    let out = summarize_csv(&content)?;
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
     Ok(())
 }
@@ -328,6 +345,34 @@ fn main() {
 mod tests {
     use super::*;
 
+    // OBS-021: RAII guard removes the temp directory even on test failure.
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!(
+                "fq-qa-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .subsec_nanos()
+            ));
+            fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl std::ops::Deref for TempDir {
+        type Target = std::path::Path;
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn median_odd_and_even() {
         assert_eq!(median(&[1.0, 2.0, 3.0]), 2.0);
@@ -336,53 +381,92 @@ mod tests {
 
     #[test]
     fn p95_nearest_rank_matches_python() {
-        // 20 values: ceil(0.95 * 20) - 1 = 19 - 1 = 18 (0-indexed)
+        // 20 values: ceil(0.95 * 20) - 1 = 18 (0-indexed) → value 19
         let vals: Vec<f64> = (1..=20).map(|x| x as f64).collect();
         let mut sorted = vals.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
         assert_eq!(p95_nearest_rank(&sorted), 19.0);
     }
 
+    // OBS-022: process_tree logic on a synthetic table.
+    fn make_table(entries: &[(u32, u32)]) -> HashMap<u32, StatEntry> {
+        entries
+            .iter()
+            .map(|(pid, ppid)| {
+                (
+                    *pid,
+                    StatEntry {
+                        ppid: *ppid,
+                        starttime: *pid as u64,
+                        cpu_ticks: 0,
+                        rss_pages: 0,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn process_tree_includes_children_recursively_and_excludes_unrelated() {
+        // 1 → 2 → 3 (chain), 1 → 4 (sibling), 5 is unrelated
+        let table = make_table(&[(1, 0), (2, 1), (3, 2), (4, 1), (5, 99)]);
+        let tree = process_tree(1, &table);
+        assert_eq!(tree, HashSet::from([1, 2, 3, 4]));
+        assert!(!tree.contains(&5));
+    }
+
+    #[test]
+    fn process_tree_absent_root_is_empty() {
+        let table = make_table(&[(2, 1), (3, 2)]);
+        assert!(process_tree(99, &table).is_empty());
+    }
+
+    #[test]
+    fn read_proc_table_contains_self_with_valid_starttime() {
+        let table = read_proc_table();
+        let pid = std::process::id();
+        assert!(
+            table.contains_key(&pid),
+            "current process must appear in /proc"
+        );
+        assert!(table[&pid].starttime > 0, "starttime must be non-zero");
+    }
+
     #[test]
     fn summarize_latency_rejects_fewer_than_20_rows() {
-        let dir = tempdir();
+        let dir = TempDir::new();
         let path = dir.join("lat.csv");
         let mut content = "capture_to_form_ms,save_to_report_ms\n".to_string();
         for i in 0..19 {
             content.push_str(&format!("{},{}\n", i * 10, i * 10));
         }
         fs::write(&path, content).unwrap();
-        let result = run_summarize_latency(SummarizeLatencyArgs {
+        let err = run_summarize_latency(SummarizeLatencyArgs {
             csv_file: path.to_string_lossy().into(),
-        });
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains("20"));
+        })
+        .unwrap_err();
+        assert!(err.contains("20"));
     }
 
+    // OBS-024: verify computed values, not just success.
     #[test]
-    fn summarize_latency_accepts_20_rows_and_produces_valid_json() {
-        let dir = tempdir();
-        let path = dir.join("lat.csv");
+    fn summarize_latency_computes_correct_median_and_p95() {
+        // 20 rows: capture 10..200 ms (step 10), save 5..100 ms (step 5)
         let mut content = "capture_to_form_ms,save_to_report_ms\n".to_string();
         for i in 1..=20 {
             content.push_str(&format!("{},{}\n", i * 10, i * 5));
         }
-        fs::write(&path, content).unwrap();
-        run_summarize_latency(SummarizeLatencyArgs {
-            csv_file: path.to_string_lossy().into(),
-        })
-        .unwrap();
-    }
-
-    fn tempdir() -> std::path::PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "fq-qa-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .subsec_nanos()
-        ));
-        fs::create_dir_all(&p).unwrap();
-        p
+        let out = summarize_csv(&content).unwrap();
+        assert_eq!(out["trials"], 20);
+        assert_eq!(out["p95_method"], "nearest rank");
+        // median of 10,20,...,200 = (100+110)/2 = 105
+        assert_eq!(out["capture_to_form_ms"]["median"], 105.0);
+        // p95 of 20 values = index 18 (0-based) = value 190
+        assert_eq!(out["capture_to_form_ms"]["p95"], 190.0);
+        assert_eq!(out["capture_to_form_ms"]["max"], 200.0);
+        // save: median of 5,10,...,100 = (50+55)/2 = 52.5
+        assert_eq!(out["save_to_report_ms"]["median"], 52.5);
+        assert_eq!(out["save_to_report_ms"]["p95"], 95.0);
+        assert_eq!(out["save_to_report_ms"]["max"], 100.0);
     }
 }

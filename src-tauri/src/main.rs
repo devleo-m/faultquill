@@ -395,7 +395,11 @@ async fn open_session_folder(
 
 #[tauri::command]
 fn shortcut_status(state: State<'_, shortcut::Status>) -> CommandResult<()> {
-    state.inner().0.clone()
+    state.inner().startup.clone()?;
+    if !state.inner().alive.load(Ordering::Relaxed) {
+        return Err("Shortcut listener stopped; restart FaultQuill to retry".into());
+    }
+    Ok(())
 }
 
 fn main() {
@@ -422,12 +426,12 @@ fn main() {
             app.manage(CaptureControl::default());
             // Manual capture remains available if the desktop runtime is unsuitable.
             let status = shortcut::start(app.handle().clone());
-            if status.is_err() {
+            if status.startup.is_err() {
                 eprintln!(
                     "FaultQuill: global shortcut unavailable; manual capture remains enabled"
                 );
             }
-            app.manage(shortcut::Status(status));
+            app.manage(status);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
