@@ -23,6 +23,7 @@
     "allow-review-session",
     "allow-regenerate-report",
     "allow-evidence-preview",
-    "allow-open-session-folder"
+    "allow-open-session-folder",
+    "allow-shortcut-status"
   ]
 }

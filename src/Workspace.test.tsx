@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,6 +8,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Workspace from "./Workspace";
+import { listenCaptureShortcut, shortcutStatus } from "./shortcutNative";
+vi.mock("./shortcutNative", () => ({
+  listenCaptureShortcut: vi.fn(),
+  shortcutStatus: vi.fn(),
+}));
 import {
   updateFinding,
   deleteFinding,
@@ -82,6 +88,8 @@ beforeEach(() => {
   vi.mocked(getWorkspace).mockResolvedValue(blank);
   vi.mocked(saveDraftText).mockResolvedValue(undefined);
   vi.mocked(watchWindowClose).mockResolvedValue(() => undefined);
+  vi.mocked(listenCaptureShortcut).mockResolvedValue(() => undefined);
+  vi.mocked(shortcutStatus).mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -505,4 +513,42 @@ it("does not offer editing a committed finding while a draft is pending", async 
   expect(await screen.findByLabelText("Problem description")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(updateFinding).not.toHaveBeenCalled();
+});
+
+it("uses the normal capture path for a shortcut and suppresses duplicate requests", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(active);
+  vi.mocked(captureEvidence).mockResolvedValue(null);
+  render(<Workspace />);
+  await screen.findByRole("button", { name: "Capture screenshot" });
+  const trigger = vi.mocked(listenCaptureShortcut).mock.calls[0][0];
+  await act(async () => {
+    trigger();
+    trigger();
+  });
+  expect(captureEvidence).toHaveBeenCalledExactlyOnceWith("s1");
+});
+
+it("never starts a session or capture on a shortcut without an active session", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(ready);
+  render(<Workspace />);
+  await screen.findByLabelText("Session title");
+  const trigger = vi.mocked(listenCaptureShortcut).mock.calls[0][0];
+  await act(async () => {
+    trigger();
+  });
+  expect(startSession).not.toHaveBeenCalled();
+  expect(captureEvidence).not.toHaveBeenCalled();
+  expect(await screen.findByText(/Shortcut ignored/)).toBeTruthy();
+});
+
+it("ignores the shortcut during a committed finding edit", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(withFinding);
+  render(<Workspace />);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const trigger = vi.mocked(listenCaptureShortcut).mock.calls[0][0];
+  await act(async () => {
+    trigger();
+  });
+  expect(captureEvidence).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeTruthy();
 });

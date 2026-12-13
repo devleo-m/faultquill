@@ -12,8 +12,8 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Merged (PR #8); CI and local acceptance required before FQ-005 |
 | FQ-005 | Capture and finding workflow | FQ-004 | Implementation; local and CI acceptance pending |
 | FQ-006 | Reliable persistence and recovery | FQ-005 | R2 implementation; CI and manual acceptance pending |
-| FQ-007 | Markdown reports and session review | FQ-006 | Implementation; CI and local acceptance pending |
-| FQ-008 | Local QA, performance and packaging | FQ-007 | Pending |
+| FQ-007 | Markdown reports and session review | FQ-006 | Merged (PR #17); PR and development CI passed; manual acceptance pending |
+| FQ-008 | Local QA, performance and packaging | FQ-007 | Implementation; CI, package install and local measurements pending |
 | FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Pending |
 
 ### FQ-001 — Project foundation documentation
@@ -145,3 +145,7 @@ Cobertura principal entregue com R2:
 - FQ-006-R2: PR #15 and development CI passed; manual capture and close acceptance still require local evidence. Four complementary checks are covered by the new close-failure, pending-draft edit guard, and recovery-byte tests (one Rust test covers both discard and delete).
 - FQ-007: report creation and regeneration, deterministic relative links, session review (including finalized sessions), bounded previews and open-folder action are implemented in this delivery; quality gate and manual acceptance pending. Existing edit/delete applies only to active sessions. Finalized sessions are read-only except rebuilding the derived report.
 - FQ-008: global shortcut, runtime performance and desktop packaging remain in scope; do not introduce a new capture engine in FQ-007.
+
+## FQ-008 implementation boundary
+
+The Ubuntu desktop owns the configurable global shortcut. FaultQuill implements a private runtime socket, fixed `--capture` request, and one shared capture handler with the existing autosave and concurrency guards. Inline previews are loaded on demand. The preview decode now uses one bounded pass and a 768-pixel edge. Canonical recovery remains fully validated; further startup optimization depends on measurements. The Debian package is built and inspected by CI, but installation and real X11/Wayland behavior are manual. Complete [docs/QA-UBUNTU.md](docs/QA-UBUNTU.md) and record results before accepting this task. OBS-014/015/017 and OBS-013 are addressed in source; OBS-016 is measurement-gated; OBS-018 (overlapping but useful regression coverage) and OBS-019 (file manager launch is not a verified display) are retained as nonblocking limitations. FQ-009 remains release and acceptance only.

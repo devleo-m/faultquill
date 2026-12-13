@@ -47,6 +47,7 @@ jobs:
           workspaces: |
             src-tauri
             tools/capture-poc
+            tools/qa
       - name: Install locked frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Frontend quality gate
@@ -62,8 +63,29 @@ jobs:
           cargo clippy --manifest-path tools/capture-poc/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path tools/capture-poc/Cargo.toml --locked
           cargo build --manifest-path tools/capture-poc/Cargo.toml --release --locked
-      - name: Release-mode desktop binary
-        run: pnpm tauri build --no-bundle
+      - name: QA tools gate
+        run: |
+          cargo fmt --manifest-path tools/qa/Cargo.toml --all -- --check
+          cargo clippy --manifest-path tools/qa/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path tools/qa/Cargo.toml --locked
+          cargo build --manifest-path tools/qa/Cargo.toml --release --locked
+      - name: Release-mode desktop binary and Debian package
+        run: pnpm tauri build --bundles deb
+      - name: Verify Debian package metadata and desktop files
+        run: |
+          mapfile -t packages < <(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print)
+          test "${#packages[@]}" -eq 1
+          deb="${packages[0]}"
+          dpkg-deb --info "$deb"
+          test "$(dpkg-deb -f "$deb" Package)" = faultquill
+          deps="$(dpkg-deb -f "$deb" Depends)"
+          printf '%s\n' "$deps" | grep -E '(^|, )flameshot([ ,(]|$)'
+          printf '%s\n' "$deps" | grep -E '(^|, )xdg-utils([ ,(]|$)'
+          contents="$(dpkg-deb --contents "$deb")"
+          printf '%s\n' "$contents" | grep -E '/usr/bin/faultquill$'
+          printf '%s\n' "$contents" | grep -E '/usr/share/applications/[^/]+\.desktop$'
+          printf '%s\n' "$contents" | grep -E '/usr/share/icons/.+\.png$'
+          sha256sum "$deb"
       - name: Verify tracked files unchanged
         run: |
           git --no-pager diff --exit-code

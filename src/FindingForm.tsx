@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { FindingInput } from "./native";
 
 const empty: FindingInput = {
@@ -29,6 +29,14 @@ export default function FindingForm({
 }: Props) {
   const [input, setInput] = useState<FindingInput>(() => initial ?? empty);
   const [confirm, setConfirm] = useState(false);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!disabled && !focused.current) {
+      focused.current = true;
+      descriptionRef.current?.focus();
+    }
+  }, [disabled]);
   const set = (field: keyof FindingInput, value: string) => {
     const next = { ...input, [field]: value };
     setInput(next);
@@ -61,6 +69,7 @@ export default function FindingForm({
       <label htmlFor="finding-description">Problem description</label>
       <textarea
         id="finding-description"
+        ref={descriptionRef}
         rows={4}
         value={input.description}
         onChange={(e) => set("description", e.target.value)}

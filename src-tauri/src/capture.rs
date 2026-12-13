@@ -7,7 +7,7 @@ use std::{
 };
 
 pub const MAX_PNG: usize = 32 * 1024 * 1024;
-const MAX_PIXELS: u64 = 40_000_000;
+pub(crate) const MAX_PIXELS: u64 = 40_000_000;
 
 pub trait CaptureProvider {
     fn capture(&self) -> Result<Option<Vec<u8>>, String>;

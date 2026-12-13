@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
 const MAX_REPORT: usize = 16 * 1024 * 1024;
-const PREVIEW_EDGE: u32 = 384;
-const MAX_PREVIEW: usize = 1024 * 1024;
+const PREVIEW_EDGE: u32 = 768;
+const MAX_PREVIEW: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct SessionReview {
@@ -319,9 +319,12 @@ fn thumbnail(path: &Path, expected_dimensions: Option<(u32, u32)>) -> Result<Vec
         .take(MAX_PNG as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(fail("Cannot read evidence"))?;
-    let dimensions = validate_png(&bytes)?;
-    if expected_dimensions.is_some_and(|expected| expected != dimensions) {
-        return Err("Evidence dimensions differ from metadata".into());
+    // Decode the preview once, with the same input size, PNG and pixel bounds.
+    if bytes.len() > MAX_PNG
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || !bytes.ends_with(b"\x00\x00\x00\x00IEND\xae\x42\x60\x82")
+    {
+        return Err("Expected complete PNG evidence of at most 32 MiB".into());
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_limits(png::Limits {
@@ -329,6 +332,17 @@ fn thumbnail(path: &Path, expected_dimensions: Option<(u32, u32)>) -> Result<Vec
     });
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|_| "Cannot decode preview")?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > crate::capture::MAX_PIXELS
+        || reader.info().animation_control.is_some()
+    {
+        return Err("Unsupported PNG dimensions or animation".into());
+    }
+    if expected_dimensions.is_some_and(|expected| expected != (width, height)) {
+        return Err("Evidence dimensions differ from metadata".into());
+    }
     let len = reader.output_buffer_size();
     if len > 160 * 1024 * 1024 {
         return Err("Preview exceeds decode limit".into());
@@ -337,6 +351,7 @@ fn thumbnail(path: &Path, expected_dimensions: Option<(u32, u32)>) -> Result<Vec
     let frame = reader
         .next_frame(&mut pixels)
         .map_err(|_| "Cannot decode preview")?;
+    reader.finish().map_err(|_| "Invalid PNG ending")?;
     let channels: usize = match frame.color_type {
         png::ColorType::Grayscale => 1,
         png::ColorType::GrayscaleAlpha => 2,
@@ -519,6 +534,27 @@ mod tests {
         assert!(store
             .evidence_preview(&pid, &sid, Some("FQ-001"), None, 1)
             .is_err());
+    }
+    #[test]
+    fn larger_preview_is_bounded_and_preserves_original() {
+        let (_tmp, store, pid, sid, dir) = setup();
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 1000, 500);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&vec![42; 1000 * 500 * 3]).unwrap();
+            writer.finish().unwrap();
+        }
+        let state = store.append_evidence(&sid, &png).unwrap();
+        let token = state.capture.unwrap().draft_id.unwrap();
+        let preview = store
+            .evidence_preview(&pid, &sid, None, Some(&token), 1)
+            .unwrap();
+        assert_eq!(validate_png(&preview).unwrap(), (768, 384));
+        assert!(preview.len() <= MAX_PREVIEW);
+        assert_eq!(fs::read(dir.join(".draft/evidence-01.png")).unwrap(), png);
     }
     #[test]
     fn discard_and_delete_preserve_actual_recovery_bytes() {
