@@ -477,3 +477,32 @@ it("hides edit and delete controls while a draft is pending", async () => {
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 });
+
+it("prevents normal close if pending draft autosave fails", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(draft);
+  vi.mocked(saveDraftText).mockRejectedValue("Disk full");
+  render(<Workspace />);
+  const desc = await screen.findByLabelText<HTMLTextAreaElement>(
+    "Problem description",
+  );
+  fireEvent.change(desc, { target: { value: "Do not lose this" } });
+  const handler = vi.mocked(watchWindowClose).mock.calls[0][0];
+  const event = { preventDefault: vi.fn() } as unknown as Parameters<
+    typeof handler
+  >[0];
+  await handler(event);
+  expect(event.preventDefault).toHaveBeenCalled();
+  expect(await screen.findByText(/Cannot close safely/)).toBeTruthy();
+  expect(desc.value).toBe("Do not lose this");
+});
+
+it("does not offer editing a committed finding while a draft is pending", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue({
+    ...draft,
+    capture: { ...draft.capture!, findings_count: 1, findings: [saved] },
+  });
+  render(<Workspace />);
+  expect(await screen.findByLabelText("Problem description")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(updateFinding).not.toHaveBeenCalled();
+});

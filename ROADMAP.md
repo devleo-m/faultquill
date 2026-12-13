@@ -12,7 +12,7 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Merged (PR #8); CI and local acceptance required before FQ-005 |
 | FQ-005 | Capture and finding workflow | FQ-004 | Implementation; local and CI acceptance pending |
 | FQ-006 | Reliable persistence and recovery | FQ-005 | R2 implementation; CI and manual acceptance pending |
-| FQ-007 | Markdown reports and session review | FQ-006 | Pending |
+| FQ-007 | Markdown reports and session review | FQ-006 | Implementation; CI and local acceptance pending |
 | FQ-008 | Local QA, performance and packaging | FQ-007 | Pending |
 | FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Pending |
 
@@ -138,3 +138,10 @@ Cobertura principal entregue com R2:
 - Comportamento real do Flameshot com daemon de overlay (Escape, saída não-zero)
 - Fechamento da janela Tauri (`watchWindowClose` não exercitado pelo runtime de testes)
 - Redação de informações sensíveis antes de aceitar capturas
+
+
+## FQ-007 implementation boundary
+
+- FQ-006-R2: PR #15 and development CI passed; manual capture and close acceptance still require local evidence. Four complementary checks are covered by the new close-failure, pending-draft edit guard, and recovery-byte tests (one Rust test covers both discard and delete).
+- FQ-007: report creation and regeneration, deterministic relative links, session review (including finalized sessions), bounded previews and open-folder action are implemented in this delivery; quality gate and manual acceptance pending. Existing edit/delete applies only to active sessions. Finalized sessions are read-only except rebuilding the derived report.
+- FQ-008: global shortcut, runtime performance and desktop packaging remain in scope; do not introduce a new capture engine in FQ-007.
