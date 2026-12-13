@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, master]
+  push:
+    branches: [development, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu-quality:
+    name: Ubuntu quality gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CI: "true"
+      CARGO_TERM_COLOR: never
+      GIT_PAGER: cat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install native prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev \
+            libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Rust toolchain
+        run: |
+          rustup show
+          rustc --version
+          cargo --version
+      - name: Install locked frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Frontend quality gate
+        run: pnpm check
+      - name: Rust desktop quality gate
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Capture PoC regression gate
+        run: |
+          cargo fmt --manifest-path tools/capture-poc/Cargo.toml --all -- --check
+          cargo clippy --manifest-path tools/capture-poc/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path tools/capture-poc/Cargo.toml --locked
+          cargo build --manifest-path tools/capture-poc/Cargo.toml --release --locked
+      - name: Release-mode desktop binary
+        run: pnpm tauri build --no-bundle
+      - name: Verify tracked files unchanged
+        run: |
+          git --no-pager diff --exit-code
+          test -z "$(git status --porcelain --untracked-files=normal)"

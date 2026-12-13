@@ -10,7 +10,7 @@
 
   <br/>
 
-  ![Status](https://img.shields.io/badge/status-planning-A78BFA?style=flat-square&labelColor=18171C)
+  ![Status](https://img.shields.io/badge/status-foundation-A78BFA?style=flat-square&labelColor=18171C)
   ![Platform](https://img.shields.io/badge/platform-Ubuntu-F5F3FA?style=flat-square&labelColor=35313F)
   ![License](https://img.shields.io/badge/license-MIT%20proposed-A78BFA?style=flat-square&labelColor=18171C)
 
@@ -18,7 +18,7 @@
 
 ---
 
-> **Project status: planning.** The first supported environment will be the maintainer's Ubuntu workstation. No working application, performance benchmark, or supported release is claimed yet.
+> **Project status: desktop foundation under validation.** The target is the maintainer's Ubuntu workstation. No supported release or performance benchmark is claimed yet.
 
 ## Why FaultQuill?
 
@@ -89,14 +89,14 @@ The approved identity is FaultQuill: a quill combined with capture-frame corners
 
 ## Development
 
-Implementation has not started. Setup, runnable commands, locked dependency versions, installation steps and test instructions will be added with the application foundation. The initial roadmap is the source of task ordering.
+The desktop foundation uses Node 22.24.0, pnpm 10.11.0 and Rust 1.100.1. Install the [Tauri Ubuntu prerequisites](https://v2.tauri.app/start/prerequisites/), then run `pnpm install --frozen-lockfile` and `pnpm tauri dev`. Run `pnpm check` and the Rust/PoC gates in `.github/workflows/ci.yml` before submitting changes. `pnpm tauri build --no-bundle` builds a local release-mode executable without a package. Capture remains a separate proof of concept until FQ-005. The roadmap is the source of task ordering.
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
 
 ### Contribution workflow
 
-The default integration branch is `development`. Task branches originate from `development` and target it in pull requests. The stable branch is `main` (or the existing default branch if already established). Only reviewed, accepted releases are promoted to the stable branch. Conventional Commits are used. The maintainer performs all Git mutations and accepts pull requests.
+The default integration branch is `development`. Task branches originate from `development` and target it in pull requests. The stable branch is `master`. Only reviewed, accepted releases are promoted to the stable branch. Conventional Commits are used. The maintainer performs all Git mutations and accepts pull requests.
 
 ## License
 
