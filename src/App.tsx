@@ -1,4 +1,5 @@
 import { useState } from "react";
+import Workspace from "./Workspace";
 import logo from "../assets/brand/faultquill-logo.svg";
 import { getRuntimeInfo, type RuntimeInfo } from "./native";
 
@@ -24,16 +25,14 @@ export default function App() {
     <main className="shell">
       <header className="brand">
         <img src={logo} alt="FaultQuill" width="248" />
-        <span className="stage">Foundation · FQ-003</span>
+        <span className="stage">Workspace · FQ-004</span>
       </header>
+      <Workspace />
       <section className="panel" aria-labelledby="heading">
         <p className="eyebrow">LOCAL WORKSPACE</p>
-        <h1 id="heading">Visual QA starts here.</h1>
+        <h1 id="heading">Native runtime</h1>
         <p className="muted">Capture. Annotate. Report.</p>
-        <p>
-          FaultQuill runs on your desktop. This foundation verifies the native
-          connection before projects, sessions and capture are integrated.
-        </p>
+        <p>Verify the native connection for the desktop workspace.</p>
         <button
           type="button"
           onClick={() => void verifyRuntime()}

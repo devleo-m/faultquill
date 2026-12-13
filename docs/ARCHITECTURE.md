@@ -190,3 +190,12 @@ Reference: [Tauri GitHub pipeline](https://v2.tauri.app/distribute/pipelines/git
 ## 12. Definition of done
 
 A task has a defined scope, complete file changes, appropriate tests, local quality-gate evidence, updated documentation where behavior changes, and a reviewable PR to the intended branch. It is not considered merged until the maintainer confirms the actual PR merge. The MVP is accepted only after a real Raycode or CopperLid session is captured, annotated, saved, reopened and delivered with working image links on the maintainer's Ubuntu workstation. Stop feature expansion after that milestone.
+
+
+## FQ-004 implementation boundary
+
+The desktop foundation was merged in PR #7; its PR CI passed. The workspace implements schema-v1 project registry and session metadata using `serde_json`, UUIDs and the native Tauri dialog plugin. The Rust core holds an advisory process lock in the application data directory and serializes commands with a mutex. Output roots are selected by the user via native dialog, canonicalized and stored per project. Display names never form paths. Each project contains generated session IDs; the single active session is derived from canonical session files, not duplicated in a separate index. Timestamps are UTC Unix seconds. Metadata reads are bounded to 1 MiB per file.
+
+New session metadata is staged in a private `.pending-<uuid>` directory; rename publishes the session. Individual metadata updates use unique temporary files, file sync, atomic rename, and directory sync. A failed sync after publication requires reloading the workspace; unpublished directories or unreferenced empty project folders may remain and are not automatically removed. FQ-006 will extend recovery for findings and staging. Missing or corrupted metadata blocks writes rather than resetting state. The supported storage environment is a trusted local Linux filesystem; hostile same-user concurrent manipulation and alternate app-data roots are outside the lock guarantee. The native window can be minimized and restored using the Ubuntu dock/taskbar; no tray or capture shortcut is claimed here.
+
+FQ-004 does not integrate capture, findings, reports or release packaging. FQ-002 real capture and cancellation on the target Ubuntu must still be recorded before FQ-005. No new provider is introduced.
