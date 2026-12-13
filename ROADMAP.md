@@ -11,7 +11,7 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | FQ-003 | Runnable desktop foundation and CI | FQ-002 | Merged (PR #7); PR CI passed; local desktop validation reported |
 | FQ-004 | Projects, sessions and basic desktop controls | FQ-003 | Merged (PR #8); CI and local acceptance required before FQ-005 |
 | FQ-005 | Capture and finding workflow | FQ-004 | Implementation; local and CI acceptance pending |
-| FQ-006 | Reliable persistence and recovery | FQ-005 | Pending |
+| FQ-006 | Reliable persistence and recovery | FQ-005 | R2 implementation; CI and manual acceptance pending |
 | FQ-007 | Markdown reports and session review | FQ-006 | Pending |
 | FQ-008 | Local QA, performance and packaging | FQ-007 | Pending |
 | FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Pending |
@@ -108,3 +108,7 @@ PDF, ODT/LibreOffice, ZIP export if needed, Windows/macOS, further Linux distrib
 
 Each task delivery must contain scope, full files or explicit removals, manual commands, tests and expected results, a Conventional Commit, source and target branches, PR title/body and actual or clearly labeled conditional PR link. The maintainer controls all Git operations. Record `implemented`, `tested`, `accepted` and `merged` independently. The assistant does not claim to have executed tests on the maintainer's machine or merged a PR without evidence.
 
+
+## FQ-006-R2 acceptance
+
+- BUG-003/004/005/006/007/008/009: autosave, capture cancellation/deadline, quarantine, evidence validation, persistent sequence, edit guards and documentation. FQ-007 retains report rendering and preview; edit/delete are already implemented. FQ-008 retains global shortcut and performance measurements. All gates and manual Ubuntu checks must pass before accepting R2.
