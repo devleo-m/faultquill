@@ -72,20 +72,42 @@ jobs:
       - name: Release-mode desktop binary and Debian package
         run: pnpm tauri build --bundles deb
       - name: Verify Debian package metadata and desktop files
+        shell: bash
         run: |
+          set -euo pipefail
+
           mapfile -t packages < <(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print)
+
           test "${#packages[@]}" -eq 1
           deb="${packages[0]}"
+
           dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+
           test "$(dpkg-deb -f "$deb" Package)" = fault-quill
+
           deps="$(dpkg-deb -f "$deb" Depends)"
           printf '%s\n' "$deps" | grep -E '(^|, )flameshot([ ,(]|$)'
           printf '%s\n' "$deps" | grep -E '(^|, )xdg-utils([ ,(]|$)'
-          contents="$(dpkg-deb --contents "$deb")"
-          printf '%s\n' "$contents" | grep -E '/usr/bin/faultquill$'
-          printf '%s\n' "$contents" | grep -E '/usr/share/applications/[^/]+\.desktop$'
-          printf '%s\n' "$contents" | grep -E '/usr/share/icons/.+\.png$'
+
+          extracted="$(mktemp -d)"
+          trap 'rm -rf -- "$extracted"' EXIT
+
+          dpkg-deb -x "$deb" "$extracted"
+
+          echo "Checking executable..."
+          test -f "$extracted/usr/bin/faultquill"
+          test -x "$extracted/usr/bin/faultquill"
+
+          echo "Checking desktop integration..."
+          test -n "$(find "$extracted/usr/share/applications" -type f -name '*.desktop' -print -quit)"
+
+          echo "Checking application icons..."
+          test -n "$(find "$extracted/usr/share/icons" -type f -name '*.png' -print -quit)"
+
           sha256sum "$deb"
+
+          echo "Debian package validation passed."
       - name: Verify tracked files unchanged
         run: |
           git --no-pager diff --exit-code
