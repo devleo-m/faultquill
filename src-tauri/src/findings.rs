@@ -136,8 +136,8 @@ fn read_findings(dir: &Path) -> Result<Vec<CommittedFinding>> {
         valid_finding_id(name).ok_or("Unexpected finding directory")?;
         checked_dir(&entry.path())?;
         let json_path = entry.path().join("finding.json");
-        let metadata = fs::symlink_metadata(&json_path)
-            .map_err(fail("Finding metadata unavailable"))?;
+        let metadata =
+            fs::symlink_metadata(&json_path).map_err(fail("Finding metadata unavailable"))?;
         if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_METADATA
         {
             return Err("Unsafe finding metadata".into());
@@ -579,26 +579,15 @@ mod tests {
         let (_tmp, store, sid, _dir) = setup();
         store.append_evidence(&sid, &test_png()).unwrap();
         store.save_finding(&sid, input()).unwrap();
-        assert!(store
-            .update_finding(&sid, "FQ-000", input())
-            .is_err());
-        assert!(store
-            .update_finding(&sid, "FQ-9999999", input())
-            .is_err());
-        assert!(store
-            .update_finding(&sid, "FQ-002", input())
-            .is_err());
+        assert!(store.update_finding(&sid, "FQ-000", input()).is_err());
+        assert!(store.update_finding(&sid, "FQ-9999999", input()).is_err());
+        assert!(store.update_finding(&sid, "FQ-002", input()).is_err());
         let mut bad = input();
         bad.description.clear();
         assert!(store.update_finding(&sid, "FQ-001", bad).is_err());
         // Original unchanged.
         assert_eq!(
-            store
-                .snapshot()
-                .unwrap()
-                .capture
-                .unwrap()
-                .findings[0]
+            store.snapshot().unwrap().capture.unwrap().findings[0]
                 .input
                 .description,
             "Broken button"
@@ -611,10 +600,7 @@ mod tests {
         store.save_finding(&sid, input()).unwrap();
         store.append_evidence(&sid, &test_png()).unwrap();
         store.save_finding(&sid, input()).unwrap();
-        assert_eq!(
-            store.snapshot().unwrap().capture.unwrap().findings.len(),
-            2
-        );
+        assert_eq!(store.snapshot().unwrap().capture.unwrap().findings.len(), 2);
         let state = store
             .delete_finding(&sid, "FQ-001")
             .unwrap()
@@ -669,9 +655,7 @@ mod tests {
         let (_tmp, store, sid, dir) = setup();
         store.append_evidence(&sid, &test_png()).unwrap();
         store.save_finding(&sid, input()).unwrap();
-        let mode = |p: &std::path::Path| {
-            fs::metadata(p).unwrap().permissions().mode() & 0o777
-        };
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&dir.join("findings")), 0o700);
         assert_eq!(mode(&dir.join("findings/FQ-001")), 0o700);
         assert_eq!(mode(&dir.join("findings/FQ-001/finding.json")), 0o600);
