@@ -1,11 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { expect, it, vi } from "vitest";
 import {
+  captureEvidence,
   createProject,
+  discardDraft,
   finalizeSession,
   getRuntimeInfo,
   getWorkspace,
   minimizeWindow,
+  saveFinding,
   startSession,
 } from "./native";
 
@@ -20,7 +23,7 @@ it("calls only the read-only runtime command without arguments", async () => {
 
 it("uses narrow commands and never passes a filesystem path", async () => {
   vi.mocked(invoke).mockClear();
-  const snapshot = { projects: [], sessions: [] };
+  const snapshot = { projects: [], sessions: [], capture: null };
   vi.mocked(invoke)
     .mockResolvedValueOnce(snapshot)
     .mockResolvedValueOnce(null)
@@ -38,5 +41,23 @@ it("uses narrow commands and never passes a filesystem path", async () => {
     ["start_session", { projectId: "p1", title: "Review" }],
     ["finalize_session", { sessionId: "s1" }],
     ["minimize_window"],
+  ]);
+});
+
+it("exposes only session IDs and validated finding input for capture operations", async () => {
+  vi.mocked(invoke).mockClear();
+  const input = {
+    description: "Test",
+    expected: "",
+    category: "",
+    severity: "",
+  };
+  await captureEvidence("s1");
+  await saveFinding("s1", input);
+  await discardDraft("s1");
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["capture_evidence", { sessionId: "s1" }],
+    ["save_finding", { sessionId: "s1", input }],
+    ["discard_draft", { sessionId: "s1" }],
   ]);
 });

@@ -1,3 +1,6 @@
+#[path = "findings.rs"]
+pub mod findings;
+
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -51,10 +54,11 @@ pub struct Session {
 pub struct Workspace {
     pub projects: Vec<Project>,
     pub sessions: Vec<Session>,
+    pub capture: Option<findings::CaptureState>,
 }
 
 impl Workspace {
-    fn active(&self) -> Option<&Session> {
+    pub fn active(&self) -> Option<&Session> {
         self.sessions
             .iter()
             .find(|s| s.status == SessionStatus::Active)
@@ -291,9 +295,23 @@ impl Store {
                 "Multiple active sessions detected; resolve metadata before continuing".into(),
             );
         }
+        let capture =
+            if let Some(session) = sessions.iter().find(|s| s.status == SessionStatus::Active) {
+                let project = r
+                    .projects
+                    .iter()
+                    .find(|p| p.id == session.project_id)
+                    .ok_or("Unknown project")?;
+                Some(findings::state_for_dir(
+                    &project_dir(project)?.join(&session.id),
+                )?)
+            } else {
+                None
+            };
         Ok(Workspace {
             projects: r.projects,
             sessions,
+            capture,
         })
     }
 
@@ -370,6 +388,13 @@ impl Store {
             .filter(|s| s.id == session_id)
             .cloned()
             .ok_or("That session is not active")?;
+        if ws
+            .capture
+            .as_ref()
+            .is_some_and(|state| state.draft_count > 0)
+        {
+            return Err("Save or discard the pending finding before finalizing".into());
+        }
         let p = ws
             .projects
             .iter()

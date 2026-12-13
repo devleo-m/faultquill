@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  captureEvidence,
   createProject,
+  discardDraft,
   finalizeSession,
   getWorkspace,
   minimizeWindow,
+  saveFinding,
   startSession,
+  type FindingInput,
   type WorkspaceSnapshot,
 } from "./native";
+import FindingForm from "./FindingForm";
 
 function message(error: unknown): string {
   return typeof error === "string"
@@ -26,6 +31,8 @@ export default function Workspace() {
   const [loading, setLoading] = useState(true);
   const inFlight = useRef(false);
   const active = data?.sessions.find((s) => s.status === "active");
+  const capture = data?.capture;
+  const hasDraft = (capture?.draft_count ?? 0) > 0;
   const selected =
     data?.projects.find((p) => p.id === projectId) ?? data?.projects[0];
 
@@ -83,7 +90,7 @@ export default function Workspace() {
   }
 
   function finish() {
-    if (!active || !confirm) return;
+    if (!active || !confirm || hasDraft) return;
     void run(async () => {
       setData(await finalizeSession(active.id));
       setConfirm(false);
@@ -126,7 +133,60 @@ export default function Workspace() {
               <p>
                 {data.projects.find((p) => p.id === active.project_id)?.name}
               </p>
-              <p className="muted">Capture will be connected in FQ-005.</p>
+              <p className="muted">
+                {capture?.findings_count ?? 0} saved findings
+              </p>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  stale ||
+                  confirm ||
+                  !capture ||
+                  capture.draft_count >= 8
+                }
+                onClick={() =>
+                  void run(async () => {
+                    const snapshot = await captureEvidence(active.id);
+                    if (snapshot !== null) setData(snapshot);
+                  }, true)
+                }
+              >
+                {hasDraft ? "Add screenshot" : "Capture screenshot"}
+              </button>
+              {hasDraft && capture && (
+                <FindingForm
+                  key={active.id}
+                  initial={capture.draft_input}
+                  count={capture.draft_count}
+                  disabled={busy || stale || confirm}
+                  onSave={(input: FindingInput, resume: boolean) =>
+                    void run(async () => {
+                      const snapshot = await saveFinding(active.id, input);
+                      setData(snapshot);
+                      if (resume) {
+                        try {
+                          await minimizeWindow();
+                        } catch {
+                          setError(
+                            "Finding saved. Restore or minimize the window using the desktop controls.",
+                          );
+                        }
+                      }
+                    }, true)
+                  }
+                  onDiscard={() =>
+                    void run(async () => {
+                      setData(await discardDraft(active.id));
+                    }, true)
+                  }
+                />
+              )}
+              {hasDraft && (
+                <p className="muted">
+                  Save or discard the pending finding before finalizing.
+                </p>
+              )}
               <div className="workspace-actions">
                 <button
                   type="button"
@@ -139,7 +199,7 @@ export default function Workspace() {
                   <button
                     type="button"
                     className="secondary"
-                    disabled={busy || stale}
+                    disabled={busy || stale || hasDraft}
                     onClick={() => setConfirm(true)}
                   >
                     Finalize session

@@ -193,3 +193,34 @@ button.secondary {
   color: var(--muted);
   font-size: 0.85rem;
 }
+
+.finding-form {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: #18171c;
+  border-radius: 10px;
+}
+.finding-form textarea {
+  font: inherit;
+  color: #f5f3fa;
+  background: #18171c;
+  border: 1px solid #8c819e;
+  border-radius: 8px;
+  padding: 10px;
+  width: 100%;
+  resize: vertical;
+}
+.finding-form textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.finding-form .classification {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.finding-form .classification label {
+  display: grid;
+  gap: 4px;
+}
