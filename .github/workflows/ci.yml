@@ -77,7 +77,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           deb="${packages[0]}"
           dpkg-deb --info "$deb"
-          test "$(dpkg-deb -f "$deb" Package)" = faultquill
+          test "$(dpkg-deb -f "$deb" Package)" = fault-quill
           deps="$(dpkg-deb -f "$deb" Depends)"
           printf '%s\n' "$deps" | grep -E '(^|, )flameshot([ ,(]|$)'
           printf '%s\n' "$deps" | grep -E '(^|, )xdg-utils([ ,(]|$)'
