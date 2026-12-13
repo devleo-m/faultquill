@@ -928,4 +928,49 @@ mod tests {
         atomic_json(&path, &f).unwrap();
         assert_eq!(store.recover_snapshot().unwrap().project_issues.len(), 1);
     }
+    #[test]
+    fn discard_draft_preserves_in_recovery() {
+        let (_tmp, store, sid, dir) = setup();
+        store.append_evidence(&sid, &test_png()).unwrap();
+        store.discard_draft(&sid).unwrap();
+        assert!(!dir.join(".draft").exists());
+        let recovery = dir.join(".recovery");
+        assert!(recovery.is_dir());
+        let entries: Vec<_> = fs::read_dir(&recovery).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+        let name = entries[0].as_ref().unwrap().file_name();
+        assert!(
+            name.to_str().unwrap().starts_with("discarded-"),
+            "expected discarded-<uuid>, got {name:?}"
+        );
+        // The discarded directory contains the original evidence.
+        assert!(entries[0]
+            .as_ref()
+            .unwrap()
+            .path()
+            .join("evidence-01.png")
+            .is_file());
+    }
+    #[test]
+    fn delete_finding_preserves_in_recovery() {
+        let (_tmp, store, sid, dir) = setup();
+        store.append_evidence(&sid, &test_png()).unwrap();
+        store.save_finding(&sid, input()).unwrap();
+        store.delete_finding(&sid, "FQ-001").unwrap();
+        assert!(!dir.join("findings/FQ-001").exists());
+        let recovery = dir.join(".recovery");
+        assert!(recovery.is_dir());
+        let entries: Vec<_> = fs::read_dir(&recovery).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+        let name = entries[0].as_ref().unwrap().file_name();
+        assert!(
+            name.to_str().unwrap().starts_with("deleted-FQ-001-"),
+            "expected deleted-FQ-001-<uuid>, got {name:?}"
+        );
+        // The recovery directory contains a valid finding.json with the original ID.
+        let f: Finding =
+            read_json(&entries[0].as_ref().unwrap().path().join("finding.json")).unwrap();
+        assert_eq!(f.id, "FQ-001");
+        assert_eq!(f.session_id, sid);
+    }
 }

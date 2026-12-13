@@ -446,3 +446,34 @@ it("requires explicit confirmation before deleting", async () => {
   );
   await waitFor(() => expect(screen.queryByText("FQ-001")).toBeNull());
 });
+it("prevents window close when draft autosave fails", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(draft);
+  vi.mocked(saveDraftText).mockRejectedValue("Disk full");
+  render(<Workspace />);
+  const desc = await screen.findByLabelText("Problem description");
+  fireEvent.change(desc, { target: { value: "Unsaved" } });
+  const handler = vi.mocked(watchWindowClose).mock.calls[0][0];
+  const event = {
+    preventDefault: vi.fn(),
+  } as unknown as Parameters<typeof handler>[0];
+  await handler(event);
+  expect(saveDraftText).toHaveBeenCalledTimes(1);
+  expect(event.preventDefault).toHaveBeenCalled();
+});
+const draftWithFinding: WorkspaceSnapshot = {
+  ...active,
+  capture: {
+    draft_id: "draft-1",
+    draft_count: 1,
+    findings_count: 1,
+    findings: [saved],
+    draft_input: null,
+  },
+};
+it("hides edit and delete controls while a draft is pending", async () => {
+  vi.mocked(getWorkspace).mockResolvedValue(draftWithFinding);
+  render(<Workspace />);
+  expect(await screen.findByLabelText("Problem description")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+});
