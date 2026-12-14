@@ -538,7 +538,7 @@ describe("finalize flow", () => {
     await open(true);
     await click("Finalizar");
     expect((await screen.findByRole("status")).textContent).toContain(
-      "Relatório ZIP salvo",
+      "Relatório salvo: PDF, ODT e ZIP",
     );
     expect(native.saveReport).toHaveBeenCalledTimes(1);
     await dismiss("status", false);

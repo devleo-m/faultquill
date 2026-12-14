@@ -380,7 +380,7 @@ export default function App() {
       const cleared = { active: false, item_count: 0 };
       setReport(cleared);
       reportRef.current = cleared;
-      await showNotice("success", "Relatório ZIP salvo");
+      await showNotice("success", "Relatório salvo: PDF, ODT e ZIP");
     });
   }
 
