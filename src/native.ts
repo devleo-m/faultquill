@@ -23,13 +23,15 @@ export const getReportState = (): Promise<ReportState> =>
   invoke("get_report_state");
 export const startReport = (): Promise<ReportState> => invoke("start_report");
 export const cancelReport = (): Promise<void> => invoke("cancel_report");
-export const captureScreenshot = (): Promise<CapturePreview> =>
+// Returns the final cropped PNG as base64, or null if the user cancelled.
+export const captureScreenshot = (): Promise<string | null> =>
   invoke("capture_screenshot");
-export const finishCapture = (crop: Rect, marks: Rect[]): Promise<string> =>
+// Called exclusively by the capture-overlay window.
+export const getCapturePreview = (): Promise<CapturePreview> =>
+  invoke("get_capture_preview");
+export const finishCapture = (crop: Rect, marks: Rect[]): Promise<void> =>
   invoke("finish_capture", { crop, marks });
 export const discardCapture = (): Promise<void> => invoke("discard_capture");
-export const setCaptureFullscreen = (value: boolean): Promise<void> =>
-  getCurrentWindow().setFullscreen(value);
 export const addItem = (
   title: string,
   text: string,
@@ -45,8 +47,6 @@ export const readWindowPosition = (): Promise<[number, number]> =>
 
 export async function verifyAnchor(): Promise<void> {
   const [x, y] = await anchorWindow();
-  // Read back once to log any compositor override (panels, docks, etc.).
-  // The WM is the authority on final placement — we request, not enforce.
   const actual = await readWindowPosition();
   if (Math.abs(actual[0] - x) > 2 || Math.abs(actual[1] - y) > 2) {
     console.warn(

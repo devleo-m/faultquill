@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
-import CaptureEditor, { imagePoint, rectBetween } from "./CaptureEditor";
+import CaptureEditor, {
+  clampPoint,
+  contains,
+  imagePoint,
+  outsideSelection,
+  rectBetween,
+  relativeMarks,
+} from "./CaptureEditor";
 import type { CapturePreview } from "./native";
 
 describe("capture geometry", () => {
@@ -46,12 +53,42 @@ describe("capture geometry", () => {
       ),
     ).toBeNull();
   });
+
+  it("retains coordinate origin after selecting a region", () => {
+    const whole = { x: 0, y: 0, width: 1920, height: 1080 };
+    const viewport = { left: 0, top: 0, width: 960, height: 540 };
+    const p = imagePoint({ x: 700, y: 400 }, viewport, whole);
+    expect(p).toEqual({ x: 1400, y: 800 });
+    const crop = { x: 1200, y: 600, width: 600, height: 400 };
+    expect(contains(crop, p!)).toBe(true);
+    expect(relativeMarks(crop, [{ ...p!, width: 100, height: 50 }])).toEqual([
+      { x: 200, y: 200, width: 100, height: 50 },
+    ]);
+  });
+
+  it("clamps marks to crop without altering scale", () => {
+    const crop = { x: 100, y: 200, width: 300, height: 400 };
+    expect(clampPoint({ x: 0, y: 900 }, crop)).toEqual({ x: 100, y: 600 });
+    expect(contains(crop, { x: 99, y: 200 })).toBe(false);
+  });
+
+  it("shades exactly the area outside the crop", () => {
+    const whole = { x: 0, y: 0, width: 1920, height: 1080 };
+    const crop = { x: 100, y: 200, width: 400, height: 300 };
+    const area = outsideSelection(whole, crop).reduce(
+      (sum, r) => sum + r.width * r.height,
+      0,
+    );
+    expect(area).toBe(1920 * 1080 - 400 * 300);
+    expect(outsideSelection(whole, whole)).toEqual([]);
+  });
 });
 
 const preview: CapturePreview = { width: 100, height: 100, image_base64: "x" };
 
 describe("CaptureEditor interactions", () => {
   afterEach(cleanup);
+
   it("Escape calls onCancel when not busy", () => {
     const onCancel = vi.fn();
     render(
@@ -66,6 +103,7 @@ describe("CaptureEditor interactions", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).toHaveBeenCalledOnce();
   });
+
   it("Escape is ignored while busy", () => {
     const onCancel = vi.fn();
     render(
@@ -80,6 +118,7 @@ describe("CaptureEditor interactions", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCancel).not.toHaveBeenCalled();
   });
+
   it("shows error message when provided", () => {
     render(
       <CaptureEditor
@@ -92,6 +131,7 @@ describe("CaptureEditor interactions", () => {
     );
     expect(screen.getByRole("alert").textContent).toBe("Algo deu errado");
   });
+
   it("Confirmar button is absent before a region is selected", () => {
     render(
       <CaptureEditor
@@ -102,7 +142,50 @@ describe("CaptureEditor interactions", () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("button", { name: "Confirmar" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Cancelar" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /confirmar/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /cancelar/i })).toBeTruthy();
+  });
+
+  it("viewBox stays fixed on the whole image regardless of state", () => {
+    const { container } = render(
+      <CaptureEditor
+        preview={preview}
+        busy={false}
+        error={null}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const svg = container.querySelector("svg.capture-surface");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 100 100");
+  });
+
+  it("Cancel button calls onCancel", () => {
+    const onCancel = vi.fn();
+    render(
+      <CaptureEditor
+        preview={preview}
+        busy={false}
+        error={null}
+        onConfirm={vi.fn()}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /cancelar/i }));
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
+  it("Cancel button is disabled when busy", () => {
+    render(
+      <CaptureEditor
+        preview={preview}
+        busy={true}
+        error={null}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const btn = screen.getByRole("button", { name: /cancelar/i });
+    expect((btn as HTMLButtonElement).disabled).toBe(true);
   });
 });
