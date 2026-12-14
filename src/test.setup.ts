@@ -5,3 +5,14 @@ import { configure } from "@testing-library/react";
   asyncUtilTimeout: 1000,
   interval: 1,
 });
+
+// jsdom's PointerEvent does not reliably set pointerType from EventInit.
+// Override it so tests can dispatch events with a correct pointerType.
+class PointerEvent extends MouseEvent {
+  readonly pointerType: string;
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerType = init.pointerType ?? "";
+  }
+}
+(globalThis as Record<string, unknown>).PointerEvent = PointerEvent;

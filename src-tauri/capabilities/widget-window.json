@@ -5,7 +5,7 @@
   "windows": ["widget"],
   "permissions": [
     "allow-widget-snapshot",
-    "allow-widget-toggle",
+    "allow-widget-open",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ]

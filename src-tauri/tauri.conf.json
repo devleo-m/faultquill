@@ -18,6 +18,7 @@
         "width": 324,
         "height": 460,
         "visible": false,
+        "focus": false,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

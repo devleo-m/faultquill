@@ -11,6 +11,7 @@ import {
   captureScreenshot,
   getReportState,
   hidePanel,
+  pointerInMenu,
   publishWidget,
   quitShell,
   saveReport,
@@ -39,15 +40,15 @@ export default function App() {
   const mounted = useRef(false);
   const generation = useRef(0);
   const initialRequest = useRef<Promise<ReportState> | null>(null);
-  const actionRef = useRef<() => void>(() => {});
+  // Updated to (focus: boolean) => void to support widgetOpen contract.
+  const actionRef = useRef<(focus: boolean) => void>(() => {});
   const publishQueue = useRef<Promise<void>>(Promise.resolve());
   // Tracks the current view without stale-closure issues inside run()'s catch.
-  // Updated synchronously before flushSync so the catch block sees the
-  // committed view even when React hasn't re-rendered the outer closure yet.
   const viewRef = useRef<View>("button");
+  // reportRef mirrors the report state for use inside async closures.
+  const reportRef = useRef(report);
 
   // Exactly one action may use the native report/capture API at a time.
-  // A ref guards even before React commits the disabled state.
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
@@ -55,7 +56,6 @@ export default function App() {
     try {
       await action();
     } catch (e) {
-      // Unexpected failures must not become unhandled promise rejections.
       console.error("FaultQuill:", e);
       if (viewRef.current === "write" || viewRef.current === "capture")
         setError(String(e));
@@ -66,18 +66,26 @@ export default function App() {
     }
   }
 
+  // Helper: update viewRef before setView to prevent stale-closure issues.
+  function setCurrentView(v: View) {
+    viewRef.current = v;
+    setView(v);
+  }
+
   // Render new content then show the panel — prevents flash of stale content.
+  // focus defaults to true for form kinds, false for menu/notice.
   async function present(
     next: View,
     kind: PanelKind,
     prepare?: () => void,
+    focus = kind === "form",
   ): Promise<void> {
     viewRef.current = next;
     flushSync(() => {
       prepare?.();
       setView(next);
     });
-    await showPanel(kind);
+    await showPanel(kind, focus);
   }
 
   function clearForm() {
@@ -91,7 +99,7 @@ export default function App() {
     await hidePanel();
     setNotice(null);
     setError(null);
-    setView("button");
+    setCurrentView("button");
   }
 
   async function showNotice(kind: Notice["kind"], message: string) {
@@ -117,6 +125,7 @@ export default function App() {
         const state = await initialRequest.current;
         if (!mounted.current || generation.current !== token) return;
         setReport(state);
+        reportRef.current = state;
         setReady(true);
       } catch (e) {
         if (!mounted.current || generation.current !== token) return;
@@ -129,11 +138,14 @@ export default function App() {
     };
   }, []);
 
-  // Listen for toggle requests forwarded from the widget window.
+  // Listen for open requests forwarded from the widget window.
+  // Payload is `focus: boolean` — true when triggered by explicit click.
   useEffect(() => {
     let alive = true;
     let off: (() => void) | undefined;
-    void listen("fq:widget-toggle", () => actionRef.current())
+    void listen<boolean>("fq:widget-open", (event) =>
+      actionRef.current(event.payload),
+    )
       .then((stop) => {
         if (!alive) {
           stop();
@@ -151,10 +163,15 @@ export default function App() {
     };
   }, []);
 
-  // Keep actionRef pointing at the current toggleMenu closure.
+  // Keep actionRef pointing at the current openMenu closure.
   useEffect(() => {
-    actionRef.current = toggleMenu;
+    actionRef.current = openMenu;
   });
+
+  // Mirror report into a ref so openMenu closures see the latest value.
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
 
   // Publish widget status whenever observable state changes.
   useEffect(() => {
@@ -186,6 +203,49 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [view, notice, busy, error]);
 
+  // Hover tracking: poll pointer position every 50ms while menu is open.
+  // Closes after 250ms continuously outside widget + panel + gap region.
+  // Does not steal focus or move the pointer.
+  //
+  // Limitation: when the menu was opened solely by hover (no keyboard focus),
+  // Esc belongs to the active application. Only Esc in a focused menu closes it.
+  useEffect(() => {
+    if (view !== "menu" || busy) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let outsideSince: number | undefined;
+    let logged = false;
+    async function tick() {
+      if (!alive || viewRef.current !== "menu" || lock.current) return;
+      try {
+        const inside = await pointerInMenu();
+        if (!alive || viewRef.current !== "menu" || lock.current) return;
+        const now = performance.now();
+        if (inside) {
+          outsideSince = undefined;
+        } else {
+          outsideSince ??= now;
+          if (now - outsideSince >= 250) {
+            closeMenu();
+            return;
+          }
+        }
+        logged = false;
+      } catch (e) {
+        outsideSince = undefined;
+        if (!logged) console.error("FaultQuill hover:", e);
+        logged = true;
+      }
+      if (alive && viewRef.current === "menu" && !lock.current)
+        timer = setTimeout(() => void tick(), 50);
+    }
+    timer = setTimeout(() => void tick(), 50);
+    return () => {
+      alive = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [view, busy]);
+
   function closeMenu() {
     void run(button);
   }
@@ -208,6 +268,8 @@ export default function App() {
       }
     }
     function blur() {
+      // Only close if the panel was explicitly focused (click-opened menu).
+      // Hover-opened menus don't steal focus, so blur won't fire for them.
       if (view === "menu" && !lock.current) closeMenu();
     }
     window.addEventListener("keydown", key);
@@ -218,25 +280,33 @@ export default function App() {
     };
   }, [view, ready]);
 
-  function toggleMenu() {
-    // Ignore toggle while form/notice/capture in progress — do not lose data.
+  function openMenu(focus: boolean) {
+    // Guard: ignore if not ready, operation in progress, or incompatible view.
     if (
       !ready ||
+      lock.current ||
       view === "capturing" ||
       view === "write" ||
       view === "capture" ||
       view === "notice"
     )
       return;
-    void run(async () => {
-      if (view === "menu") {
-        await button();
-        return;
+    // Menu already open: hover does nothing; click re-presents with focus.
+    if (view === "menu") {
+      if (focus) {
+        void run(async () => {
+          const kind = reportRef.current.active ? "active_menu" : "idle_menu";
+          await showPanel(kind, true);
+        });
       }
+      return;
+    }
+    void run(async () => {
       setError(null);
       setNotice(null);
       try {
-        await present("menu", report.active ? "active_menu" : "idle_menu");
+        const kind = reportRef.current.active ? "active_menu" : "idle_menu";
+        await present("menu", kind, undefined, focus);
       } catch (e) {
         await showNotice(
           "error",
@@ -251,6 +321,7 @@ export default function App() {
       try {
         const state = await startReport();
         setReport(state);
+        reportRef.current = state;
         await button();
       } catch (e) {
         await showNotice("error", String(e));
@@ -273,9 +344,7 @@ export default function App() {
     if (!report.active) return;
     void run(async () => {
       clearForm();
-      // Hide panel before capture; Rust's CaptureVisibility also hides it,
-      // but calling hidePanel first keeps the JS state consistent.
-      setView("capturing");
+      setCurrentView("capturing");
       await hidePanel();
       let result: string | null;
       try {
@@ -288,7 +357,6 @@ export default function App() {
         await button();
         return;
       }
-      // Commit image to DOM then show the panel to avoid flash of stale content.
       await present("capture", "form", () => setImage(result));
     });
   }
@@ -304,8 +372,8 @@ export default function App() {
         setError(String(e));
         return;
       }
-      // Commit succeeded: never retry addItem due to later geometry failure.
       setReport(state);
+      reportRef.current = state;
       clearForm();
       await showNotice("success", "Observação registrada");
     });
@@ -324,7 +392,9 @@ export default function App() {
         await button();
         return;
       }
-      setReport({ active: false, item_count: 0 });
+      const cleared = { active: false, item_count: 0 };
+      setReport(cleared);
+      reportRef.current = cleared;
       await showNotice("success", "Relatório ZIP salvo");
     });
   }
@@ -342,7 +412,9 @@ export default function App() {
   function retryInitialisation() {
     void run(async () => {
       try {
-        setReport(await getReportState());
+        const state = await getReportState();
+        setReport(state);
+        reportRef.current = state;
         await button();
         setReady(true);
       } catch (e) {

@@ -13,6 +13,7 @@
     "allow-publish-widget",
     "allow-show-panel",
     "allow-hide-panel",
+    "allow-pointer-in-menu",
     "allow-quit-shell",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
