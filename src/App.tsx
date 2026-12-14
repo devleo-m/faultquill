@@ -1,37 +1,24 @@
 import { useEffect, useRef, useState } from "react";
-import CaptureEditor from "./CaptureEditor";
 import { BrandMark, Icon } from "./Icons";
 import {
-  type CapturePreview,
-  type Rect,
   type ReportState,
   addItem,
   cancelReport,
   captureScreenshot,
   destroyWindow,
-  discardCapture,
-  finishCapture,
   getReportState,
   resizeWindow,
   saveReport,
-  setCaptureFullscreen,
   startReport,
   verifyAnchor,
 } from "./native";
 
-// Keep the existing native window sizes and behavior until FQM-002-B/C.
 const SIZE_BTN = [76, 76] as const;
 const SIZE_MENU_IDLE = [260, 136] as const;
 const SIZE_MENU_ACTIVE = [260, 190] as const;
 const SIZE_FORM = [324, 460] as const;
 
-type Screen =
-  | "idle"
-  | "active"
-  | "capturing"
-  | "write-form"
-  | "capture-form"
-  | "capture-editor";
+type Screen = "idle" | "active" | "capturing" | "write-form" | "capture-form";
 
 type ToastKind = "success" | "error";
 interface Toast {
@@ -47,9 +34,6 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [screen, setScreen] = useState<Screen>("idle");
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [capturePreview, setCapturePreview] = useState<CapturePreview | null>(
-    null,
-  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -67,12 +51,7 @@ export default function App() {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (
-        e.key === "Escape" &&
-        menuOpen &&
-        screen !== "capturing" &&
-        screen !== "capture-editor"
-      ) {
+      if (e.key === "Escape" && menuOpen && screen !== "capturing") {
         setMenuOpen(false);
         resizeWindow(SIZE_BTN[0], SIZE_BTN[1])
           .then(() => verifyAnchor())
@@ -121,76 +100,30 @@ export default function App() {
     captureRunning.current = true;
     setBusy(true);
     clearForm();
-    setCapturePreview(null);
     setMenuOpen(false);
     setScreen("capturing");
     try {
-      const preview = await captureScreenshot();
-      await setCaptureFullscreen(true);
-      setCapturePreview(preview);
-      setScreen("capture-editor");
+      const image = await captureScreenshot();
+      if (image === null) {
+        setScreen("active");
+        await goToButton();
+        return;
+      }
+      clearForm();
+      setCapturedImage(image);
+      setScreen("capture-form");
+      await resizeWindow(SIZE_FORM[0], SIZE_FORM[1]);
+      await verifyAnchor().catch(console.error);
     } catch (e) {
-      await discardCapture().catch(() => {});
-      setCapturePreview(null);
       setScreen("active");
       setMenuOpen(true);
       setError(String(e));
       try {
-        await setCaptureFullscreen(false);
         await resizeWindow(SIZE_MENU_ACTIVE[0], SIZE_MENU_ACTIVE[1]);
-      } catch (restoreError) {
-        setError(
-          `${String(e)} — não foi possível restaurar o widget: ${String(restoreError)}`,
-        );
+        await verifyAnchor().catch(console.error);
+      } catch {
+        // Best-effort restore.
       }
-    } finally {
-      captureRunning.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function handleConfirmCapture(crop: Rect, marks: Rect[]) {
-    if (captureRunning.current) return;
-    captureRunning.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const b64 = await finishCapture(crop, marks);
-      clearForm();
-      setCapturedImage(b64);
-      setCapturePreview(null);
-      setScreen("capture-form");
-      await setCaptureFullscreen(false);
-      // Wait for the compositor to complete the fullscreen exit before resizing.
-      await new Promise<void>((r) => setTimeout(r, 200));
-      await resizeWindow(SIZE_FORM[0], SIZE_FORM[1]);
-      await verifyAnchor().catch(console.error);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      captureRunning.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function handleCancelCapture() {
-    if (captureRunning.current) return;
-    captureRunning.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await discardCapture();
-      setCapturePreview(null);
-      setScreen("active");
-      setMenuOpen(false);
-      await setCaptureFullscreen(false);
-      // Wait for the compositor to complete the fullscreen exit before resizing.
-      await new Promise<void>((r) => setTimeout(r, 200));
-      await resizeWindow(SIZE_BTN[0], SIZE_BTN[1]);
-      await verifyAnchor().catch(console.error);
-    } catch (e) {
-      setError(String(e));
-      setMenuOpen(true);
     } finally {
       captureRunning.current = false;
       setBusy(false);
@@ -230,7 +163,6 @@ export default function App() {
 
   function handleCancelForm() {
     clearForm();
-    void setCaptureFullscreen(false).catch(() => {});
     setScreen("active");
     void goToButton();
   }
@@ -277,16 +209,7 @@ export default function App() {
   const isFormScreen = screen === "write-form" || screen === "capture-form";
   return (
     <>
-      {screen === "capture-editor" && capturePreview && (
-        <CaptureEditor
-          preview={capturePreview}
-          busy={busy}
-          error={error}
-          onConfirm={(crop, marks) => void handleConfirmCapture(crop, marks)}
-          onCancel={() => void handleCancelCapture()}
-        />
-      )}
-      {!isFormScreen && screen !== "capture-editor" && (
+      {!isFormScreen && (
         <div className="widget">
           <div className="menu-wrap">
             {menuOpen && (

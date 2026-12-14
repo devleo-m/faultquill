@@ -5,13 +5,19 @@ mod store;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use std::sync::Mutex;
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 type CommandResult<T> = Result<T, String>;
 type ManagedStore = Mutex<store::Store>;
 
-type CaptureControl = Mutex<Option<capture::Frame>>;
+struct CaptureSession {
+    frame: capture::Frame,
+    preview: capture::Preview,
+    tx: std::sync::mpsc::SyncSender<Option<String>>,
+}
+
+type CaptureControl = Mutex<Option<CaptureSession>>;
 
 #[tauri::command]
 async fn get_report_state(state: State<'_, ManagedStore>) -> CommandResult<store::ReportState> {
@@ -31,74 +37,212 @@ async fn cancel_report(state: State<'_, ManagedStore>) -> CommandResult<()> {
     s.cancel_report()
 }
 
-// Replace old capture_screenshot function with these three commands.
+/// Called by the main window. Hides main, captures, creates the capture-overlay
+/// window and waits for the user to confirm or cancel via the overlay.
+/// Returns the final cropped PNG as base64, or null on cancel.
 #[tauri::command]
 async fn capture_screenshot(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-) -> CommandResult<capture::Preview> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let control = app.state::<CaptureControl>();
-        let mut slot = control
-            .try_lock()
-            .map_err(|_| "Uma captura já está em andamento")?;
-        if slot.is_some() {
-            return Err("Finalize ou cancele a captura anterior".into());
-        }
-        {
-            let state = app.state::<ManagedStore>();
-            let store = state.lock().map_err(|_| "Store lock failed")?;
-            if !store.get_state()?.active {
-                return Err("Inicie um relatório antes de capturar".into());
+) -> CommandResult<Option<String>> {
+    if window.label() != "main" {
+        return Err("Comando não permitido para esta janela".into());
+    }
+
+    type CaptureChannelPair = (
+        std::sync::mpsc::Receiver<Option<String>>,
+        std::sync::mpsc::SyncSender<Option<String>>,
+    );
+    // Phase 1: capture frame in a blocking thread to avoid blocking async runtime.
+    let (rx, cancel_tx) = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        let window = window.clone();
+        move || -> CommandResult<CaptureChannelPair> {
+            let control = app.state::<CaptureControl>();
+            let mut slot = control
+                .try_lock()
+                .map_err(|_| "Uma captura já está em andamento")?;
+            if slot.is_some() {
+                return Err("Finalize ou cancele a captura anterior".into());
             }
-        }
-        window
-            .hide()
-            .map_err(|_| "Não foi possível ocultar o widget")?;
-        // Restore even on a capture failure. No other application is stopped.
-        struct Restore<'a>(&'a tauri::WebviewWindow);
-        impl Drop for Restore<'_> {
-            fn drop(&mut self) {
-                let _ = self.0.show();
-                let _ = self.0.set_focus();
+            {
+                let state = app.state::<ManagedStore>();
+                let store = state.lock().map_err(|_| "Store lock failed")?;
+                if !store.get_state()?.active {
+                    return Err("Inicie um relatório antes de capturar".into());
+                }
             }
+            window
+                .hide()
+                .map_err(|_| "Não foi possível ocultar o widget")?;
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let frame = match capture::Frame::capture_primary() {
+                Ok(f) => f,
+                Err(e) => {
+                    let _ = window.show();
+                    return Err(e);
+                }
+            };
+            let preview = match frame.preview() {
+                Ok(p) => p,
+                Err(e) => {
+                    let _ = window.show();
+                    return Err(e);
+                }
+            };
+            let (tx, rx) = std::sync::mpsc::sync_channel::<Option<String>>(1);
+            let cancel_tx = tx.clone();
+            *slot = Some(CaptureSession { frame, preview, tx });
+            Ok((rx, cancel_tx))
         }
-        let restore = Restore(&window);
-        std::thread::sleep(std::time::Duration::from_millis(350));
-        let frame = capture::Frame::capture_primary()?;
-        let preview = frame.preview()?;
-        *slot = Some(frame);
-        drop(restore);
-        Ok(preview)
     })
     .await
-    .map_err(|_| "Captura interrompida; reinicie o FaultQuill se necessário".to_string())?
+    .map_err(|_| "Captura interrompida; reinicie o FaultQuill se necessário".to_string())??;
+
+    // Phase 2: position the overlay over the primary monitor.
+    let monitor = app.primary_monitor().ok().flatten();
+    let (ox, oy, ow, oh) = match monitor {
+        Some(m) => {
+            let pos = m.position();
+            let size = m.size();
+            let scale = m.scale_factor();
+            (
+                f64::from(pos.x) / scale,
+                f64::from(pos.y) / scale,
+                f64::from(size.width) / scale,
+                f64::from(size.height) / scale,
+            )
+        }
+        None => {
+            app.state::<CaptureControl>()
+                .try_lock()
+                .map(|mut s| *s = None)
+                .ok();
+            let _ = window.show();
+            return Err("Não foi possível obter informações do monitor principal".into());
+        }
+    };
+
+    let overlay = match WebviewWindowBuilder::new(
+        &app,
+        "capture-overlay",
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("FaultQuill — Captura")
+    .decorations(false)
+    .transparent(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .visible(false)
+    .position(ox, oy)
+    .inner_size(ow, oh)
+    .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            app.state::<CaptureControl>()
+                .try_lock()
+                .map(|mut s| *s = None)
+                .ok();
+            let _ = window.show();
+            return Err(format!("Não foi possível criar o capturador: {e}"));
+        }
+    };
+
+    // Cancel the operation if the overlay is destroyed externally (Alt+F4, WM close).
+    overlay.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            let _ = cancel_tx.try_send(None);
+        }
+    });
+
+    if let Err(e) = overlay.show() {
+        app.state::<CaptureControl>()
+            .try_lock()
+            .map(|mut s| *s = None)
+            .ok();
+        let _ = window.show();
+        return Err(format!("Não foi possível exibir o capturador: {e}"));
+    }
+
+    // Phase 3: block a thread (not the async runtime) waiting for the result.
+    let result = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
+        .await
+        .map_err(|_| "Canal de captura falhou".to_string())?;
+
+    // Phase 4: tear down overlay and restore main.
+    let _ = overlay.destroy();
+    app.state::<CaptureControl>()
+        .try_lock()
+        .map(|mut s| *s = None)
+        .ok();
+    let _ = window.show();
+    let _ = window.set_focus();
+
+    Ok(result)
 }
 
+/// Called by capture-overlay. Returns the preview of the active capture.
+/// Safe to call multiple times; does not alter the frame.
+#[tauri::command]
+async fn get_capture_preview(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> CommandResult<capture::Preview> {
+    if window.label() != "capture-overlay" {
+        return Err("Comando não permitido para esta janela".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<CaptureControl>();
+        let slot = control.lock().map_err(|_| "Captura bloqueada")?;
+        let session = slot.as_ref().ok_or("Nenhuma captura em andamento")?;
+        Ok(session.preview.clone())
+    })
+    .await
+    .map_err(|_| "Falha ao obter preview da captura".to_string())?
+}
+
+/// Called by capture-overlay. Crops and annotates the frame, then delivers
+/// the result to capture_screenshot via the one-shot channel.
+/// On geometry failure returns an error without closing the overlay.
 #[tauri::command]
 async fn finish_capture(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     crop: capture::Rect,
     marks: Vec<capture::Rect>,
-) -> CommandResult<String> {
+) -> CommandResult<()> {
+    if window.label() != "capture-overlay" {
+        return Err("Comando não permitido para esta janela".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let control = app.state::<CaptureControl>();
         let mut slot = control.try_lock().map_err(|_| "Captura ocupada")?;
-        let frame = slot.as_ref().ok_or("Nenhuma captura em andamento")?;
-        let bytes = frame.finish(crop, &marks)?;
+        let session = slot.as_ref().ok_or("Nenhuma captura em andamento")?;
+        let bytes = session.frame.finish(crop, &marks)?;
+        let b64 = B64.encode(bytes);
+        let _ = session.tx.try_send(Some(b64));
         *slot = None;
-        Ok(B64.encode(bytes))
+        Ok(())
     })
     .await
     .map_err(|_| "Falha ao finalizar a captura".to_string())?
 }
 
+/// Called by capture-overlay. Discards the frame and signals cancellation.
 #[tauri::command]
-fn discard_capture(control: State<'_, CaptureControl>) -> CommandResult<()> {
+async fn discard_capture(app: tauri::AppHandle, window: tauri::WebviewWindow) -> CommandResult<()> {
+    if window.label() != "capture-overlay" {
+        return Err("Comando não permitido para esta janela".into());
+    }
+    let control = app.state::<CaptureControl>();
     let mut slot = control
         .try_lock()
         .map_err(|_| "Captura ainda em andamento")?;
-    *slot = None;
+    if let Some(session) = slot.take() {
+        let _ = session.tx.try_send(None);
+    }
     Ok(())
 }
 
@@ -134,11 +278,8 @@ async fn save_report(app: tauri::AppHandle, state: State<'_, ManagedStore>) -> C
 
     let now_secs = store::now_unix().unwrap_or(0);
     let stem = format!("relatorio_{now_secs}");
-    // Compute UTC date for report header (local timezone formatting done client-side
-    // was removed from native.ts; UTC date is acceptable for the report label).
     let date = {
         let days = now_secs / 86400;
-        // Days since 1970-01-01 → Gregorian date (proleptic, UTC).
         let z = days + 719468;
         let era = z / 146097;
         let doe = z % 146097;
@@ -173,7 +314,6 @@ async fn save_report(app: tauri::AppHandle, state: State<'_, ManagedStore>) -> C
 
     report::generate(&items, &draft_dir, &dest, &date)?;
 
-    // Clear the draft after successful save.
     {
         let s = state.lock().map_err(|_| "Store lock failed")?;
         s.cancel_report()?;
@@ -219,9 +359,6 @@ fn main() {
             app.manage(Mutex::new(s));
             app.manage(CaptureControl::new(None));
 
-            // Best-effort positioning at startup; reliable positioning is done
-            // via anchor_window IPC called from the frontend after the window
-            // is visible (compositor ignores set_position before mapping).
             if let Some(window) = app.get_webview_window("main") {
                 let _ = anchor::apply(&window);
             }
@@ -232,6 +369,7 @@ fn main() {
             start_report,
             cancel_report,
             capture_screenshot,
+            get_capture_preview,
             finish_capture,
             discard_capture,
             add_item,
@@ -267,13 +405,9 @@ mod tests {
 
     #[test]
     fn utc_date_known_timestamps() {
-        // Unix epoch
         assert_eq!(utc_date(0), "1970-01-01");
-        // 2026-12-14 00:00:00 UTC
         assert_eq!(utc_date(1797206400), "2026-12-14");
-        // leap day 2000-02-29
         assert_eq!(utc_date(951782400), "2000-02-29");
-        // last second before midnight 2026-12-14
         assert_eq!(utc_date(1797206399), "2026-12-13");
     }
 }
