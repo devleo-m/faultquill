@@ -62,7 +62,20 @@ impl Store {
     pub fn open(data_dir: &Path) -> Result<Self> {
         let draft_dir = data_dir.join("draft");
         private_dir(&draft_dir)?;
-        Ok(Self { draft_dir })
+        let store = Self { draft_dir };
+        store.cleanup_tmp();
+        Ok(store)
+    }
+
+    // Remove leftover .tmp- files from interrupted writes (best-effort, never fatal).
+    fn cleanup_tmp(&self) {
+        if let Ok(entries) = fs::read_dir(&self.draft_dir) {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(".tmp-") {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
     }
 
     fn draft_path(&self) -> PathBuf {

@@ -1,14 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
-import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
-
-export async function resizeWindow(w: number, h: number): Promise<void> {
-  await getCurrentWindow().setSize(new LogicalSize(w, h));
-}
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export interface ReportState {
   active: boolean;
   item_count: number;
 }
+
+// Resizes via Rust command so the window right-edge stays anchored.
+// (plain setSize anchors to the top-left, pushing the menu off-screen)
+export const resizeWidget = (w: number, h: number): Promise<void> =>
+  invoke("resize_widget", { width: w, height: h });
 
 export const getReportState = (): Promise<ReportState> =>
   invoke("get_report_state");
@@ -33,8 +34,17 @@ export const addItem = (
     imageBase64: imageBase64 ?? null,
   });
 
+// Date is formatted here (not in Rust) so it reflects the user's local timezone.
+function localDateString(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export const saveReport = (): Promise<boolean> =>
-  invoke("save_report");
+  invoke("save_report", { date: localDateString() });
 
 export const startDragging = (): Promise<void> =>
   getCurrentWindow().startDragging();

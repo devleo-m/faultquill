@@ -80,11 +80,15 @@ fn capture_command(
             if cancel.load(Ordering::Acquire) {
                 return Ok(None);
             }
-            if status.success() {
-                return Ok(if bytes.is_empty() { None } else { Some(bytes) });
+            // Some Flameshot versions exit non-zero when the user presses Escape.
+            // Treat empty output as a user cancel regardless of exit code.
+            if bytes.is_empty() {
+                return Ok(None);
             }
-            // Unknown nonzero status is not proof of cancellation.
-            return Err("Capture ended without confirmation (cancelled or provider failed)".into());
+            if status.success() {
+                return Ok(Some(bytes));
+            }
+            return Err("Captura falhou inesperadamente".into());
         }
         std::thread::sleep(Duration::from_millis(25));
     }
@@ -92,6 +96,19 @@ fn capture_command(
 
 impl Flameshot<'_> {
     pub fn capture_raw(&self) -> Result<Option<Vec<u8>>, String> {
+        // Give a clear message if Flameshot is not installed.
+        if std::process::Command::new("which")
+            .arg("flameshot")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| !s.success())
+            .unwrap_or(true)
+        {
+            return Err(
+                "Flameshot não está instalado. Execute: sudo apt install flameshot".into(),
+            );
+        }
         let mut command = Command::new("flameshot");
         command.args(["gui", "--raw"]);
         capture_command(command, self.cancel, Duration::from_secs(300))
@@ -183,13 +200,15 @@ mod tests {
         });
     }
     #[test]
-    fn empty_success_and_unknown_nonzero_are_distinct() {
+    fn empty_output_is_always_cancel_regardless_of_exit_code() {
         let cancel = AtomicBool::new(false);
-        assert!(
-            capture_command(Command::new("true"), &cancel, Duration::from_secs(3))
-                .unwrap()
-                .is_none()
-        );
-        assert!(capture_command(Command::new("false"), &cancel, Duration::from_secs(3)).is_err());
+        // "true" exits 0, no output → cancel
+        assert!(capture_command(Command::new("true"), &cancel, Duration::from_secs(3))
+            .unwrap()
+            .is_none());
+        // "false" exits 1, no output → also cancel (Flameshot behaviour on Escape)
+        assert!(capture_command(Command::new("false"), &cancel, Duration::from_secs(3))
+            .unwrap()
+            .is_none());
     }
 }

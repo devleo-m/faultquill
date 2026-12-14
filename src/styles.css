@@ -46,14 +46,22 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.25s ease;
   position: relative;
   flex-shrink: 0;
+  opacity: 0.32;
 }
 
-.fab:hover {
-  transform: scale(1.07);
+.menu-wrap:hover .fab {
+  opacity: 1;
+  transform: scale(1.05);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+}
+
+/* Accent border when a report is active — visible even without hovering */
+.fab.fab-active {
+  border-color: var(--accent);
+  box-shadow: 0 4px 16px rgba(167, 139, 250, 0.3);
 }
 
 .fab:active {

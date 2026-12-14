@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   ReportState,
   addItem,
+  cancelReport,
   captureScreenshot,
   destroyWindow,
   getReportState,
-  resizeWindow,
+  resizeWidget,
   saveReport,
   startDragging,
   startReport,
@@ -46,27 +47,39 @@ const IcoX = () => (
   </svg>
 );
 
+const IcoTrash = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <polyline points="3 6 5 6 21 6" />
+    <path d="M19 6l-1 14H6L5 6" />
+    <path d="M10 11v6M14 11v6" />
+    <path d="M9 6V4h6v2" />
+  </svg>
+);
+
 // ── Window sizes (logical px) ──────────────────────────────────────────────
-const SIZE_BTN   = [76, 76]  as const;
-const SIZE_MENU_IDLE   = [260, 136] as const;
-const SIZE_MENU_ACTIVE = [260, 158] as const;
-const SIZE_FORM  = [324, 460] as const;
+const SIZE_BTN          = [76,  76 ] as const;
+const SIZE_MENU_IDLE    = [260, 136] as const;
+const SIZE_MENU_ACTIVE  = [260, 190] as const;   // taller: includes Descartar
+const SIZE_FORM         = [324, 460] as const;
 
 type Screen = "idle" | "active" | "capturing" | "write-form" | "capture-form";
 
 interface Toast { message: string; icon: string; }
 
 export default function App() {
-  const [report, setReport] = useState<ReportState>({ active: false, item_count: 0 });
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [screen, setScreen] = useState<Screen>("idle");
+  const [report, setReport]               = useState<ReportState>({ active: false, item_count: 0 });
+  const [menuOpen, setMenuOpen]           = useState(false);
+  const [screen, setScreen]               = useState<Screen>("idle");
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
-  const [title, setTitle] = useState("");
-  const [text, setText] = useState("");
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [busy, setBusy]                   = useState(false);
+  const [formError, setFormError]         = useState<string | null>(null);
+  const [toast, setToast]                 = useState<Toast | null>(null);
+  const [title, setTitle]                 = useState("");
+  const [text, setText]                   = useState("");
+  const toastTimer    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeTimer    = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressHover = useRef(false);
+  const suppressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     getReportState().then(setReport).catch(() => {});
@@ -75,32 +88,35 @@ export default function App() {
   function showToast(message: string, icon = "✅") {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ message, icon });
-    toastTimer.current = setTimeout(() => setToast(null), 3000);
+    toastTimer.current = setTimeout(() => setToast(null), 4000);
   }
 
   function clearForm() {
-    setTitle(""); setText(""); setCapturedImage(null); setError(null);
+    setTitle(""); setText(""); setCapturedImage(null); setFormError(null);
   }
 
   function goToButton() {
     setMenuOpen(false);
-    resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
+    resizeWidget(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
+    suppressHover.current = true;
+    if (suppressTimer.current) clearTimeout(suppressTimer.current);
+    suppressTimer.current = setTimeout(() => { suppressHover.current = false; }, 350);
   }
 
-  function openMenu(active: boolean) {
+  function handleWidgetEnter() {
+    if (suppressHover.current) return;
+    if (closeTimer.current) { clearTimeout(closeTimer.current); closeTimer.current = null; }
     setMenuOpen(true);
-    const size = active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
-    resizeWindow(size[0], size[1]).catch(() => {});
+    const size = report.active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
+    resizeWidget(size[0], size[1]).catch(() => {});
   }
 
-  function toggleMenu() {
-    if (screen !== "idle" && screen !== "active") return;
-    setError(null);
-    if (menuOpen) {
-      goToButton();
-    } else {
-      openMenu(report.active);
-    }
+  function handleWidgetLeave() {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      setMenuOpen(false);
+      resizeWidget(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
+    }, 220);
   }
 
   async function handleStart() {
@@ -111,47 +127,47 @@ export default function App() {
       setScreen("active");
       goToButton();
     } catch (e) {
-      setError(String(e));
+      showToast(String(e), "❌");
     } finally {
       setBusy(false);
     }
   }
 
   async function handleCapture() {
-    setMenuOpen(false);
+    goToButton();
     setScreen("capturing");
-    setError(null);
-    resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
+    setFormError(null);
     try {
       const b64 = await captureScreenshot();
       if (b64 === null) {
+        // User cancelled — just go back silently
         setScreen("active");
         return;
       }
       setCapturedImage(b64);
       clearForm();
       setScreen("capture-form");
-      resizeWindow(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
+      resizeWidget(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
     } catch (e) {
-      setError(String(e));
+      showToast(String(e), "❌");
       setScreen("active");
     }
   }
 
   function handleWrite() {
-    setMenuOpen(false);
+    goToButton();
     clearForm();
     setScreen("write-form");
-    resizeWindow(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
+    resizeWidget(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
   }
 
   async function handleSave() {
     if (!title.trim() && !text.trim() && !capturedImage) {
-      setError("Preencha ao menos o título ou o texto.");
+      setFormError("Preencha ao menos o título ou o texto.");
       return;
     }
     setBusy(true);
-    setError(null);
+    setFormError(null);
     try {
       const state = await addItem(title, text, capturedImage ?? undefined);
       setReport(state);
@@ -160,7 +176,7 @@ export default function App() {
       goToButton();
       showToast(`Item ${state.item_count} registrado`);
     } catch (e) {
-      setError(String(e));
+      setFormError(String(e));
     } finally {
       setBusy(false);
     }
@@ -174,7 +190,6 @@ export default function App() {
 
   async function handleFinalize() {
     setBusy(true);
-    setError(null);
     try {
       const saved = await saveReport();
       if (saved) {
@@ -183,12 +198,27 @@ export default function App() {
         goToButton();
         showToast("Relatório salvo com sucesso");
       } else {
-        // User cancelled the dialog — keep report active
-        setMenuOpen(false);
+        // User cancelled the native dialog — stay active
         goToButton();
       }
     } catch (e) {
-      setError(String(e));
+      showToast(String(e), "❌");
+      goToButton();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDiscard() {
+    setBusy(true);
+    try {
+      await cancelReport();
+      setReport({ active: false, item_count: 0 });
+      setScreen("idle");
+      goToButton();
+      showToast("Relatório descartado", "🗑️");
+    } catch (e) {
+      showToast(String(e), "❌");
     } finally {
       setBusy(false);
     }
@@ -209,7 +239,11 @@ export default function App() {
     <>
       {!isFormScreen && (
         <div className="widget">
-          <div className="menu-wrap">
+          <div
+            className="menu-wrap"
+            onMouseEnter={handleWidgetEnter}
+            onMouseLeave={handleWidgetLeave}
+          >
             {menuOpen && (
               <div className="menu">
                 {!report.active ? (
@@ -234,15 +268,16 @@ export default function App() {
                     <button className="menu-item accent" onClick={handleFinalize} disabled={busy}>
                       <IcoFlag /> Finalizar
                     </button>
+                    <button className="menu-item danger" onClick={handleDiscard} disabled={busy}>
+                      <IcoTrash /> Descartar
+                    </button>
                   </>
                 )}
-                {error && <p className="error-msg">{error}</p>}
               </div>
             )}
 
             <button
-              className="fab"
-              onClick={toggleMenu}
+              className={`fab${report.active ? " fab-active" : ""}`}
               onMouseDown={handleDragStart}
               aria-label="FaultQuill"
             >
@@ -266,6 +301,7 @@ export default function App() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Título da observação"
+                maxLength={200}
                 onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
               />
             </label>
@@ -275,10 +311,11 @@ export default function App() {
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="Descreva o que observou…"
+                maxLength={2000}
                 rows={5}
               />
             </label>
-            {error && <p className="error-msg">{error}</p>}
+            {formError && <p className="error-msg">{formError}</p>}
             <div className="form-actions">
               <button className="btn btn-ghost" onClick={handleCancelForm} disabled={busy}>Cancelar</button>
               <button className="btn btn-primary" onClick={handleSave} disabled={busy}>
@@ -301,6 +338,7 @@ export default function App() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Título da evidência"
+                maxLength={200}
                 onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
               />
             </label>
@@ -310,10 +348,11 @@ export default function App() {
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="O que acontece aqui?"
+                maxLength={2000}
                 rows={3}
               />
             </label>
-            {error && <p className="error-msg">{error}</p>}
+            {formError && <p className="error-msg">{formError}</p>}
             <div className="form-actions">
               <button className="btn btn-ghost" onClick={handleCancelForm} disabled={busy}>Cancelar</button>
               <button className="btn btn-primary" onClick={handleSave} disabled={busy}>

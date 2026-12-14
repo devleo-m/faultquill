@@ -23,7 +23,7 @@ impl CaptureControl {
     fn begin(&self) -> CommandResult<Arc<AtomicBool>> {
         let mut guard = self.0.lock().map_err(|_| "Capture lock unavailable")?;
         if guard.is_some() {
-            return Err("A capture is already running".into());
+            return Err("Uma captura já está em andamento".into());
         }
         let flag = Arc::new(AtomicBool::new(false));
         *guard = Some(Arc::clone(&flag));
@@ -93,7 +93,7 @@ async fn add_item(
     image_base64: Option<String>,
 ) -> CommandResult<store::ReportState> {
     let image_bytes = if let Some(b64) = image_base64 {
-        let bytes = B64.decode(b64).map_err(|_| "Invalid image encoding")?;
+        let bytes = B64.decode(b64).map_err(|_| "Imagem inválida (encoding)")?;
         Some(bytes)
     } else {
         None
@@ -106,12 +106,13 @@ async fn add_item(
 async fn save_report(
     app: tauri::AppHandle,
     state: State<'_, ManagedStore>,
+    date: String,
 ) -> CommandResult<bool> {
     let (items, draft_dir) = {
         let s = state.lock().map_err(|_| "Store lock failed")?;
         match s.take_draft()? {
             Some(v) => v,
-            None => return Err("No active report to save".into()),
+            None => return Err("Nenhum relatório ativo para salvar".into()),
         }
     };
 
@@ -135,9 +136,9 @@ async fn save_report(
         return Ok(false);
     };
 
-    let dest = path.into_path().map_err(|_| "Invalid destination path")?;
+    let dest = path.into_path().map_err(|_| "Caminho de destino inválido")?;
 
-    report::generate(&items, &draft_dir, &dest)?;
+    report::generate(&items, &draft_dir, &dest, &date)?;
 
     // Clear the draft after successful save.
     {
@@ -146,6 +147,32 @@ async fn save_report(
     }
 
     Ok(true)
+}
+
+// Resizes the window while keeping its right edge pinned to the same screen position.
+// This prevents the widget from drifting when the menu expands to the left.
+#[tauri::command]
+async fn resize_widget(
+    window: tauri::WebviewWindow,
+    width: f64,
+    height: f64,
+) -> CommandResult<()> {
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let pos   = window.outer_position().map_err(|e| e.to_string())?;
+    let size  = window.outer_size().map_err(|e| e.to_string())?;
+
+    let right_edge     = pos.x + size.width as i32;
+    let new_phys_width = (width * scale).round() as i32;
+    let new_x          = right_edge - new_phys_width;
+
+    window
+        .set_position(tauri::PhysicalPosition::new(new_x, pos.y))
+        .map_err(|e| e.to_string())?;
+    window
+        .set_size(tauri::LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
 }
 
 fn main() {
@@ -163,8 +190,8 @@ fn main() {
                     let size = monitor.size();
                     let scale = monitor.scale_factor();
                     let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
-                        width: 320,
-                        height: 200,
+                        width: 76,
+                        height: 76,
                     });
                     let x = ((size.width as f64 - win_size.width as f64) / scale) as i32 - 16;
                     let y = ((size.height as f64 * 0.35) / scale) as i32;
@@ -180,6 +207,7 @@ fn main() {
             capture_screenshot,
             add_item,
             save_report,
+            resize_widget,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill");

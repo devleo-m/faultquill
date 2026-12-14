@@ -10,6 +10,7 @@
     "allow-capture-screenshot",
     "allow-add-item",
     "allow-save-report",
+    "allow-resize-widget",
     "core:window:allow-hide",
     "core:window:allow-show",
     "core:window:allow-set-focus",
