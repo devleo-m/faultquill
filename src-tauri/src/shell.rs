@@ -49,12 +49,52 @@ impl PanelKind {
 }
 
 #[derive(Default)]
+struct CaptureEpoch {
+    next: u64,
+    active: Option<u64>,
+}
+
+impl CaptureEpoch {
+    fn begin(&mut self) -> Result<u64> {
+        if self.active.is_some() {
+            return Err("Captura indisponível".into());
+        }
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or("Limite de sessões atingido")?;
+        self.active = Some(self.next);
+        Ok(self.next)
+    }
+
+    fn matches(&self, token: u64) -> bool {
+        self.active == Some(token)
+    }
+
+    fn complete(&mut self, token: u64) {
+        if self.matches(token) {
+            self.active = None;
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.active.is_some()
+    }
+}
+
+#[derive(Default)]
 struct Inner {
     status: Snapshot,
     started: bool,
-    capture: bool,
+    capture: CaptureEpoch,
     exiting: bool,
     panel: Option<PanelKind>,
+}
+
+impl Inner {
+    fn may_restore_widget(&self) -> bool {
+        self.started && !self.capture.busy() && !self.exiting
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +131,14 @@ fn record_failure(errors: &mut Vec<String>, name: &str, result: Result<()>) {
     }
 }
 
+fn finish_errors(errors: Vec<String>) -> Result<()> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 struct WidgetGeometry {
     target: tauri::PhysicalPosition<i32>,
     ws: u32,
@@ -99,9 +147,8 @@ struct WidgetGeometry {
     monitor_size: (u32, u32),
 }
 
-// Positions the widget and returns geometry data needed for panel positioning.
-// Called only while Shell mutex is held or from a background worker; never from
-// a GTK event callback that would re-enter the mutex.
+// Native geometry and visibility transitions are serialized by Shell in workers.
+// GTK callbacks must never acquire Shell or wait for a Shell worker.
 fn geometry_widget(app: &AppHandle) -> Result<WidgetGeometry> {
     let widget = get(app, WIDGET)?;
     let monitor = native(widget.primary_monitor())?
@@ -134,7 +181,6 @@ fn geometry_widget(app: &AppHandle) -> Result<WidgetGeometry> {
     })
 }
 
-// Positions the panel using stable widget geometry. Does not move or resize the widget.
 fn geometry_panel(app: &AppHandle, kind: PanelKind, wg: &WidgetGeometry) -> Result<()> {
     let panel = get(app, PANEL)?;
     let (w, h) = kind.size();
@@ -160,8 +206,7 @@ fn geometry_panel(app: &AppHandle, kind: PanelKind, wg: &WidgetGeometry) -> Resu
 
 fn recover_widget_visibility(widget: &WebviewWindow) -> Result<()> {
     let mut errors = Vec::new();
-    let minimized = native(widget.is_minimized());
-    match minimized {
+    match native(widget.is_minimized()) {
         Ok(true) => record_failure(&mut errors, "unminimize", native(widget.unminimize())),
         Ok(false) => {}
         Err(e) => errors.push(e),
@@ -180,11 +225,39 @@ fn recover_widget_visibility(widget: &WebviewWindow) -> Result<()> {
         ),
         Err(e) => errors.push(e),
     }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
+    finish_errors(errors)
+}
+
+// Caller holds Shell. Recovery remains independent of panel positioning.
+fn reconcile(app: &AppHandle, panel: Option<PanelKind>) -> Result<()> {
+    let mut errors = Vec::new();
+    let wg = geometry_widget(app);
+    if let Err(ref e) = wg {
+        errors.push(format!("geometry_widget: {e}"));
     }
+    match get(app, WIDGET) {
+        Ok(widget) => {
+            record_failure(
+                &mut errors,
+                "visibility",
+                recover_widget_visibility(&widget),
+            );
+            record_failure(
+                &mut errors,
+                "workspaces",
+                native(widget.set_visible_on_all_workspaces(true)),
+            );
+        }
+        Err(e) => errors.push(e),
+    }
+    if let (Ok(wg), Some(kind)) = (wg, panel) {
+        record_failure(
+            &mut errors,
+            "geometry_panel",
+            geometry_panel(app, kind, &wg),
+        );
+    }
+    finish_errors(errors)
 }
 
 async fn worker<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -218,7 +291,7 @@ pub async fn publish_widget(app: AppHandle, window: WebviewWindow, status: Statu
             busy: status.busy,
             menu_open: status.menu_open,
         };
-        if !s.started && !s.capture && !s.exiting {
+        if !s.started && !s.capture.busy() && !s.exiting {
             geometry_widget(&app)?;
             let widget = get(&app, WIDGET)?;
             native(widget.set_always_on_top(true))?;
@@ -237,7 +310,7 @@ pub async fn widget_open(app: AppHandle, window: WebviewWindow, focus: bool) -> 
     worker(move || {
         let shell = app.state::<Shell>();
         let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-        if !s.started || !s.status.ready || s.status.busy || s.capture || s.exiting {
+        if !s.may_restore_widget() || !s.status.ready || s.status.busy {
             return Ok(());
         }
         native(app.emit_to(PANEL, "fq:widget-open", focus))
@@ -256,7 +329,7 @@ pub async fn show_panel(
     worker(move || {
         let shell = app.state::<Shell>();
         let mut s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-        if s.capture || s.exiting {
+        if s.capture.busy() || s.exiting {
             return Err("Painel indisponível durante captura/saída".into());
         }
         let wg = geometry_widget(&app)?;
@@ -290,13 +363,12 @@ pub async fn pointer_in_menu(app: AppHandle, window: WebviewWindow) -> Result<bo
     worker(move || {
         let shell = app.state::<Shell>();
         let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-        if s.capture
+        if s.capture.busy()
             || s.exiting
             || !matches!(s.panel, Some(PanelKind::IdleMenu | PanelKind::ActiveMenu))
         {
             return Ok(false);
         }
-        drop(s);
         let widget = get(&app, WIDGET)?;
         let point = native(widget.cursor_position())?;
         fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
@@ -318,72 +390,85 @@ pub async fn pointer_in_menu(app: AppHandle, window: WebviewWindow) -> Result<bo
     .await
 }
 
-/// Guard that hides panel + widget while capture is in progress and restores
-/// the widget on drop. Acquire via [`CaptureVisibility::begin`] in a
-/// `spawn_blocking` worker; keep alive until overlay is fully torn down.
+/// Normal paths call finish().await; Drop is only a token-scoped fallback.
 pub struct CaptureVisibility {
     app: AppHandle,
+    token: u64,
+    armed: bool,
 }
 
 impl CaptureVisibility {
     pub fn begin(app: &AppHandle) -> Result<Self> {
         let shell = app.state::<Shell>();
         let mut s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-        if s.capture || s.exiting {
+        if s.exiting {
             return Err("Captura indisponível".into());
         }
-        s.capture = true;
+        let token = s.capture.begin()?;
         s.panel = None;
-        let guard = Self { app: app.clone() };
         let result = (|| {
             native(get(app, PANEL)?.hide())?;
             native(get(app, WIDGET)?.hide())
         })();
-        drop(s);
-        result?;
-        Ok(guard)
+        if let Err(error) = result {
+            // Same worker and lock: complete even on partial hide failure.
+            if let Err(e) = reconcile(app, None) {
+                eprintln!("FaultQuill: restaurar após falha ao ocultar: {e}");
+            }
+            s.capture.complete(token);
+            return Err(error);
+        }
+        Ok(Self {
+            app: app.clone(),
+            token,
+            armed: true,
+        })
+    }
+
+    pub async fn finish(mut self) {
+        let app = self.app.clone();
+        let token = self.token;
+        match worker(move || restore_after_capture(&app, token)).await {
+            Ok(()) => self.armed = false,
+            Err(e) => {
+                // An already-confirmed PNG is not lost because restoration failed.
+                // The reconciler retries visibility; the fallback is token-scoped.
+                eprintln!("FaultQuill: restaurar widget: {e}");
+            }
+        }
     }
 }
 
 impl Drop for CaptureVisibility {
     fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
         let app = self.app.clone();
-        // Spawn to serialize restoration after the capture completes without
-        // holding the mutex during GTK calls, and to re-verify state.
-        tauri::async_runtime::spawn_blocking(move || restore_after_capture(&app));
+        let token = self.token;
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = restore_after_capture(&app, token) {
+                eprintln!("FaultQuill: fallback de captura: {e}");
+            }
+        });
     }
 }
 
-fn restore_after_capture(app: &AppHandle) {
+fn restore_after_capture(app: &AppHandle, token: u64) -> Result<()> {
     let shell = app.state::<Shell>();
-    // Phase 1: set capture=false and check exiting.
-    let should_restore = match shell.0.lock() {
-        Ok(mut s) => {
-            s.capture = false;
-            !s.exiting
-        }
-        Err(_) => return,
+    let mut s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
+    if !s.capture.matches(token) {
+        return Ok(());
+    }
+    // Keep the lock and token through native calls: no new capture, reconciler
+    // or second-instance callback can race with this restoration.
+    let result = if s.exiting {
+        Ok(())
+    } else {
+        reconcile(app, None)
     };
-    if !should_restore {
-        return;
-    }
-    // Phase 2: re-verify under lock before native calls.
-    // A new capture begun between phase 1 and here will have set capture=true.
-    match shell.0.lock() {
-        Ok(s) if s.capture || s.exiting => return,
-        Err(_) => return,
-        Ok(_) => {}
-    }
-    // Phase 3: restore widget. Panel stays hidden; React opens form/notice as needed.
-    let result: Result<()> = (|| {
-        geometry_widget(app)?;
-        let widget = get(app, WIDGET)?;
-        recover_widget_visibility(&widget)?;
-        native(widget.set_visible_on_all_workspaces(true))
-    })();
-    if let Err(e) = result {
-        eprintln!("FaultQuill: restaurar widget: {e}");
-    }
+    s.capture.complete(token);
+    result
 }
 
 #[tauri::command]
@@ -393,7 +478,7 @@ pub async fn quit_shell(app: AppHandle, window: WebviewWindow) -> Result<()> {
         let shell = app.state::<Shell>();
         {
             let mut s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-            if s.capture || s.status.active {
+            if s.capture.busy() || s.status.active {
                 return Err("Finalize o relatório antes de sair".into());
             }
             s.exiting = true;
@@ -404,42 +489,17 @@ pub async fn quit_shell(app: AppHandle, window: WebviewWindow) -> Result<()> {
     .await
 }
 
-/// Called by the single-instance plugin callback when a second process starts.
-/// Recovers widget visibility so the existing instance is visible to the user.
-/// Must not panic; uses try_state to guard against early callback before setup.
+/// Called on a blocking worker by the single-instance callback.
 pub fn recover_existing_instance(app: &AppHandle) -> Result<()> {
-    let shell = match app.try_state::<Shell>() {
-        Some(s) => s,
-        None => return Ok(()),
+    let Some(shell) = app.try_state::<Shell>() else {
+        return Ok(());
     };
-    let (started, capture, exiting) = {
-        let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
-        (s.started, s.capture, s.exiting)
-    };
-    if !started || capture || exiting {
+    let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
+    if !s.may_restore_widget() {
         return Ok(());
     }
-    let mut errors = Vec::new();
-    if let Err(e) = geometry_widget(app) {
-        errors.push(format!("geometry_widget: {e}"));
-    }
-    if let Some(widget) = app.get_webview_window(WIDGET) {
-        record_failure(
-            &mut errors,
-            "visibility",
-            recover_widget_visibility(&widget),
-        );
-        record_failure(
-            &mut errors,
-            "workspaces",
-            native(widget.set_visible_on_all_workspaces(true)),
-        );
-    }
-    if errors.is_empty() {
-        Ok(())
-    } else {
-        Err(errors.join("; "))
-    }
+    // Preserve panel/form; the guard remains held until restoration completes.
+    reconcile(app, None)
 }
 
 pub fn start_reconciler(app: AppHandle) {
@@ -454,45 +514,10 @@ pub fn start_reconciler(app: AppHandle) {
             if s.exiting {
                 break;
             }
-            if !s.started || s.capture {
+            if !s.may_restore_widget() {
                 continue;
             }
-            let panel = s.panel;
-            // Hold the lock during geometry/native calls to serialize with
-            // other shell operations (same pattern as the original reconciler).
-            let result: Result<()> = reconcile_tick(&app, panel);
-            fn reconcile_tick(app: &AppHandle, panel: Option<PanelKind>) -> Result<()> {
-                let mut errors = Vec::new();
-                let wg = geometry_widget(app);
-                if let Err(ref e) = wg {
-                    errors.push(format!("geometry_widget: {e}"));
-                }
-                if let Some(widget) = app.get_webview_window(WIDGET) {
-                    record_failure(
-                        &mut errors,
-                        "visibility",
-                        recover_widget_visibility(&widget),
-                    );
-                    record_failure(
-                        &mut errors,
-                        "workspaces",
-                        native(widget.set_visible_on_all_workspaces(true)),
-                    );
-                }
-                if let (Ok(wg), Some(kind)) = (wg, panel) {
-                    record_failure(
-                        &mut errors,
-                        "geometry_panel",
-                        geometry_panel(app, kind, &wg),
-                    );
-                }
-                if errors.is_empty() {
-                    Ok(())
-                } else {
-                    Err(errors.join("; "))
-                }
-            }
-            match result {
+            match reconcile(&app, s.panel) {
                 Ok(()) => last_error = None,
                 Err(e) if last_error.as_ref() != Some(&e) => {
                     eprintln!("FaultQuill: reconciliação: {e}");
@@ -502,4 +527,39 @@ pub fn start_reconciler(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_capture_token_cannot_complete_new_capture() {
+        let mut capture = CaptureEpoch::default();
+        let first = capture.begin().unwrap();
+        assert!(capture.begin().is_err());
+        capture.complete(first);
+        let second = capture.begin().unwrap();
+        assert_ne!(first, second);
+        capture.complete(first);
+        assert!(capture.matches(second));
+        capture.complete(second);
+        capture.complete(second);
+        assert!(!capture.busy());
+    }
+
+    #[test]
+    fn restoration_is_blocked_during_capture_and_exit() {
+        let mut shell = Inner {
+            started: true,
+            ..Inner::default()
+        };
+        assert!(shell.may_restore_widget());
+        let token = shell.capture.begin().unwrap();
+        assert!(!shell.may_restore_widget());
+        shell.capture.complete(token);
+        assert!(shell.may_restore_widget());
+        shell.exiting = true;
+        assert!(!shell.may_restore_widget());
+    }
 }
