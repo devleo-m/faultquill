@@ -16,6 +16,7 @@ import {
   saveReport,
   setCaptureFullscreen,
   startReport,
+  verifyAnchor,
 } from "./native";
 
 // Keep the existing native window sizes and behavior until FQM-002-B/C.
@@ -55,16 +56,32 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const suppressHover = useRef(false);
-  const suppressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captureRunning = useRef(false);
 
   useEffect(() => {
     getReportState()
       .then(setReport)
       .catch(() => {});
+    verifyAnchor().catch(console.error);
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (
+        e.key === "Escape" &&
+        menuOpen &&
+        screen !== "capturing" &&
+        screen !== "capture-editor"
+      ) {
+        setMenuOpen(false);
+        resizeWindow(SIZE_BTN[0], SIZE_BTN[1])
+          .then(() => verifyAnchor())
+          .catch(console.error);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen, screen]);
 
   function showToast(message: string, kind: ToastKind = "success") {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -79,33 +96,10 @@ export default function App() {
     setError(null);
   }
 
-  function goToButton() {
+  async function goToButton() {
     setMenuOpen(false);
-    resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
-    suppressHover.current = true;
-    if (suppressTimer.current) clearTimeout(suppressTimer.current);
-    suppressTimer.current = setTimeout(() => {
-      suppressHover.current = false;
-    }, 350);
-  }
-
-  function handleWidgetEnter() {
-    if (suppressHover.current) return;
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-    setMenuOpen(true);
-    const size = report.active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
-    resizeWindow(size[0], size[1]).catch(() => {});
-  }
-
-  function handleWidgetLeave() {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => {
-      setMenuOpen(false);
-      resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
-    }, 220);
+    await resizeWindow(SIZE_BTN[0], SIZE_BTN[1]);
+    await verifyAnchor().catch(console.error);
   }
 
   async function handleStart() {
@@ -114,7 +108,7 @@ export default function App() {
       const state = await startReport();
       setReport(state);
       setScreen("active");
-      goToButton();
+      await goToButton();
     } catch (e) {
       showToast(String(e), "error");
     } finally {
@@ -167,7 +161,10 @@ export default function App() {
       setCapturePreview(null);
       setScreen("capture-form");
       await setCaptureFullscreen(false);
+      // Wait for the compositor to complete the fullscreen exit before resizing.
+      await new Promise<void>((r) => setTimeout(r, 200));
       await resizeWindow(SIZE_FORM[0], SIZE_FORM[1]);
+      await verifyAnchor().catch(console.error);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -187,7 +184,10 @@ export default function App() {
       setScreen("active");
       setMenuOpen(false);
       await setCaptureFullscreen(false);
+      // Wait for the compositor to complete the fullscreen exit before resizing.
+      await new Promise<void>((r) => setTimeout(r, 200));
       await resizeWindow(SIZE_BTN[0], SIZE_BTN[1]);
+      await verifyAnchor().catch(console.error);
     } catch (e) {
       setError(String(e));
       setMenuOpen(true);
@@ -198,10 +198,12 @@ export default function App() {
   }
 
   function handleWrite() {
-    goToButton();
+    setMenuOpen(false);
     clearForm();
     setScreen("write-form");
-    resizeWindow(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
+    resizeWindow(SIZE_FORM[0], SIZE_FORM[1])
+      .then(() => verifyAnchor())
+      .catch(console.error);
   }
 
   async function handleSave() {
@@ -217,7 +219,7 @@ export default function App() {
       setReport(state);
       clearForm();
       setScreen("active");
-      goToButton();
+      await goToButton();
       showToast(`Item ${state.item_count} registrado`);
     } catch (e) {
       setError(String(e));
@@ -230,7 +232,7 @@ export default function App() {
     clearForm();
     void setCaptureFullscreen(false).catch(() => {});
     setScreen("active");
-    goToButton();
+    void goToButton();
   }
 
   async function handleFinalize() {
@@ -240,14 +242,14 @@ export default function App() {
       if (saved) {
         setReport({ active: false, item_count: 0 });
         setScreen("idle");
-        goToButton();
+        await goToButton();
         showToast("Relatório salvo com sucesso");
       } else {
-        goToButton();
+        await goToButton();
       }
     } catch (e) {
       showToast(String(e), "error");
-      goToButton();
+      await goToButton();
     } finally {
       setBusy(false);
     }
@@ -259,7 +261,7 @@ export default function App() {
       await cancelReport();
       setReport({ active: false, item_count: 0 });
       setScreen("idle");
-      goToButton();
+      await goToButton();
       showToast("Relatório descartado");
     } catch (e) {
       showToast(String(e), "error");
@@ -286,11 +288,7 @@ export default function App() {
       )}
       {!isFormScreen && screen !== "capture-editor" && (
         <div className="widget">
-          <div
-            className="menu-wrap"
-            onMouseEnter={handleWidgetEnter}
-            onMouseLeave={handleWidgetLeave}
-          >
+          <div className="menu-wrap">
             {menuOpen && (
               <div className="menu" id="faultquill-actions">
                 {!report.active ? (
@@ -344,7 +342,7 @@ export default function App() {
             )}
             <button
               className={`fab${report.active ? " fab-active" : ""}`}
-              onClick={toggleMenu}
+              onClick={() => void toggleMenu()}
               disabled={busy || screen === "capturing"}
               aria-label="FaultQuill"
               aria-expanded={menuOpen}
@@ -485,14 +483,17 @@ export default function App() {
     </>
   );
 
-  function toggleMenu() {
+  async function toggleMenu() {
+    if (busy) return;
     if (menuOpen) {
       setMenuOpen(false);
-      resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
+      await resizeWindow(SIZE_BTN[0], SIZE_BTN[1]);
+      await verifyAnchor().catch(console.error);
     } else {
       setMenuOpen(true);
       const size = report.active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
-      resizeWindow(size[0], size[1]).catch(() => {});
+      await resizeWindow(size[0], size[1]);
+      await verifyAnchor().catch(console.error);
     }
   }
 }

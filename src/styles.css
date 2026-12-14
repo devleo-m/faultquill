@@ -101,23 +101,22 @@ textarea:focus-visible {
   user-select: none;
 }
 
-/* FQM-002-A: only paint/layout inside the existing Tauri window.
-   Native window anchoring and click-only interaction belong to 002-B. */
 .widget {
   position: fixed;
   inset: 0;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  justify-content: flex-start;
+  justify-content: center;
   gap: var(--space-1);
-  padding: var(--space-2);
+  /* Right padding is zero: native MARGIN=16 provides the full 16 logical-px gap. */
+  padding: var(--space-2) 0 var(--space-2) var(--space-2);
   pointer-events: none;
 }
 
 .menu-wrap {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
   pointer-events: auto;

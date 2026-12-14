@@ -38,3 +38,19 @@ export const addItem = (
   invoke("add_item", { title, text, imageBase64: imageBase64 ?? null });
 export const saveReport = (): Promise<boolean> => invoke("save_report");
 export const destroyWindow = (): Promise<void> => getCurrentWindow().destroy();
+export const anchorWindow = (): Promise<[number, number]> =>
+  invoke("anchor_window");
+export const readWindowPosition = (): Promise<[number, number]> =>
+  invoke("read_window_position");
+
+export async function verifyAnchor(): Promise<void> {
+  const [x, y] = await anchorWindow();
+  // Read back once to log any compositor override (panels, docks, etc.).
+  // The WM is the authority on final placement — we request, not enforce.
+  const actual = await readWindowPosition();
+  if (Math.abs(actual[0] - x) > 2 || Math.abs(actual[1] - y) > 2) {
+    console.warn(
+      `FaultQuill: anchor requested ${x},${y}; compositor placed ${actual[0]},${actual[1]}`,
+    );
+  }
+}
