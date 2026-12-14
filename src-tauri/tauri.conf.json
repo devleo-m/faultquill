@@ -15,11 +15,14 @@
       {
         "label": "main",
         "title": "FaultQuill",
-        "width": 880,
-        "height": 620,
-        "minWidth": 380,
-        "minHeight": 420,
-        "resizable": true
+        "width": 340,
+        "height": 76,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "shadow": false
       }
     ],
     "security": {
