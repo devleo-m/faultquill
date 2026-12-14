@@ -13,8 +13,8 @@ Status: foundation in progress. Merged code is distinct from tested and accepted
 | FQ-005 | Capture and finding workflow | FQ-004 | Implementation; local and CI acceptance pending |
 | FQ-006 | Reliable persistence and recovery | FQ-005 | R2 implementation; CI and manual acceptance pending |
 | FQ-007 | Markdown reports and session review | FQ-006 | Merged (PR #17); PR and development CI passed; manual acceptance pending |
-| FQ-008 | Local QA, performance and packaging | FQ-007 | Implementation; CI, package install and local measurements pending |
-| FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Pending |
+| FQ-008 | Local QA, performance and packaging | FQ-007 | Merged (PRs #18–21); package CI passed; manual QA and measurements pending |
+| FQ-009 | Release pipeline and MVP acceptance | FQ-008 | Implementation; CI, stable promotion and acceptance pending |
 
 ### FQ-001 — Project foundation documentation
 
@@ -149,3 +149,7 @@ Cobertura principal entregue com R2:
 ## FQ-008 implementation boundary
 
 The Ubuntu desktop owns the configurable global shortcut. FaultQuill implements a private runtime socket, fixed `--capture` request, and one shared capture handler with the existing autosave and concurrency guards. Inline previews are loaded on demand. The preview decode now uses one bounded pass and a 768-pixel edge. Canonical recovery remains fully validated; further startup optimization depends on measurements. The Debian package is built and inspected by CI, but installation and real X11/Wayland behavior are manual. Complete [docs/QA-UBUNTU.md](docs/QA-UBUNTU.md) and record results before accepting this task. OBS-014/015/017 and OBS-013 are addressed in source; OBS-016 is measurement-gated; OBS-018 (overlapping but useful regression coverage) and OBS-019 (file manager launch is not a verified display) are retained as nonblocking limitations. FQ-009 remains release and acceptance only.
+
+## FQ-009 — Release boundary
+
+Release automation uses Rust `fq-release` and the existing QA lockfile. YAML and shell provide GitHub Actions orchestration. Reuse CI via workflow_call; verify version, amd64 Debian assets, checksums and notices; create a draft only for approved stable tags on master. Manual workstation measurements, license review, stable CI and exact draft artifact validation remain mandatory. No automatic publication. Freeze feature scope until real usage demonstrates a need.

@@ -1,0 +1,89 @@
+name: Release draft
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Validate stable tag and acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release eligibility
+        id: validate
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          version="${RELEASE_TAG#v}"
+          # checkout with fetch-depth 0 fetches branches and tags; fail closed if missing.
+          git merge-base --is-ancestor HEAD refs/remotes/origin/master
+          test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
+          cargo run --manifest-path tools/qa/Cargo.toml --locked --bin fq-release -- check-acceptance "$version"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+  quality:
+    name: Rebuild and validate tagged source
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      release_version: ${{ needs.preflight.outputs.version }}
+  draft:
+    name: Create unpublished GitHub Release
+    needs: [preflight, quality]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: faultquill-release-assets
+          path: ${{ runner.temp }}/fq-release
+      - name: Verify assets and create draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        working-directory: ${{ runner.temp }}/fq-release
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" == "v$VERSION" ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          deb="FaultQuill_${VERSION}_amd64.deb"
+          notices="FaultQuill_${VERSION}_notices.tar.gz"
+          test -f "$deb"
+          test -f "$notices"
+          test -f LICENSE
+          test -f SHA256SUMS
+          test "$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 4
+          # Do not execute anything from the build artifact. Check the exact file set.
+          sha256sum -- "$deb" "$notices" LICENSE | cmp - SHA256SUMS
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'Release already exists. Inspect it manually; nothing will be overwritten.' >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" "$deb" "$notices" LICENSE SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft \
+            --title "FaultQuill $RELEASE_TAG" \
+            --notes "Local-first Ubuntu amd64 desktop QA. Verify SHA256SUMS before installation. Maintainer: review package, acceptance record and third-party notices before publishing. No automatic updates."

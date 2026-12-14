@@ -3,10 +3,15 @@ name = "fq-qa"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "fq-qa"
 
 [[bin]]
 name = "fq-qa"
 path = "src/main.rs"
+
+[[bin]]
+name = "fq-release"
+path = "src/bin/fq-release.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
