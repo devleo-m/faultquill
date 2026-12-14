@@ -1,9 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 
-export async function resizeWindow(w: number, h: number): Promise<void> {
-  await getCurrentWindow().setSize(new LogicalSize(w, h));
-}
 export interface ReportState {
   active: boolean;
   item_count: number;
@@ -19,6 +15,17 @@ export interface CapturePreview {
   height: number;
   image_base64: string;
 }
+export type WidgetStatus = {
+  ready: boolean;
+  active: boolean;
+  item_count: number;
+  busy: boolean;
+  menu_open: boolean;
+};
+export type WidgetSnapshot = WidgetStatus & { revision: number };
+export type PanelKind =
+  "idle_menu" | "active_menu" | "form" | "success" | "error";
+
 export const getReportState = (): Promise<ReportState> =>
   invoke("get_report_state");
 export const startReport = (): Promise<ReportState> => invoke("start_report");
@@ -39,18 +46,13 @@ export const addItem = (
 ): Promise<ReportState> =>
   invoke("add_item", { title, text, imageBase64: imageBase64 ?? null });
 export const saveReport = (): Promise<boolean> => invoke("save_report");
-export const destroyWindow = (): Promise<void> => getCurrentWindow().destroy();
-export const anchorWindow = (): Promise<[number, number]> =>
-  invoke("anchor_window");
-export const readWindowPosition = (): Promise<[number, number]> =>
-  invoke("read_window_position");
 
-export async function verifyAnchor(): Promise<void> {
-  const [x, y] = await anchorWindow();
-  const actual = await readWindowPosition();
-  if (Math.abs(actual[0] - x) > 2 || Math.abs(actual[1] - y) > 2) {
-    console.warn(
-      `FaultQuill: anchor requested ${x},${y}; compositor placed ${actual[0]},${actual[1]}`,
-    );
-  }
-}
+export const widgetSnapshot = (): Promise<WidgetSnapshot> =>
+  invoke("widget_snapshot");
+export const publishWidget = (status: WidgetStatus): Promise<void> =>
+  invoke("publish_widget", { status });
+export const widgetToggle = (): Promise<void> => invoke("widget_toggle");
+export const showPanel = (kind: PanelKind): Promise<void> =>
+  invoke("show_panel", { kind });
+export const hidePanel = (): Promise<void> => invoke("hide_panel");
+export const quitShell = (): Promise<void> => invoke("quit_shell");

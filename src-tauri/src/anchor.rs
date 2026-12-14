@@ -1,4 +1,4 @@
-use tauri::{PhysicalPosition, WebviewWindow};
+use tauri::PhysicalPosition;
 
 const MARGIN: f64 = 16.0;
 
@@ -28,26 +28,38 @@ pub fn position(
     ))
 }
 
-pub fn apply(window: &WebviewWindow) -> Result<PhysicalPosition<i32>, String> {
-    if window.is_fullscreen().map_err(|e| e.to_string())? {
-        return Err("Não ancorar a janela durante a captura em tela cheia".into());
+pub fn panel_position(
+    origin: (i32, i32),
+    monitor: (u32, u32),
+    widget: (i32, i32, u32, u32),
+    panel: (u32, u32),
+    scale: f64,
+) -> Result<PhysicalPosition<i32>, String> {
+    if !scale.is_finite()
+        || scale <= 0.0
+        || panel.0 == 0
+        || panel.1 == 0
+        || panel.0 > monitor.0
+        || panel.1 > monitor.1
+        || widget.2 == 0
+        || widget.3 == 0
+    {
+        return Err("Geometria inválida do painel".into());
     }
-    let monitor = window
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .or(window.current_monitor().map_err(|e| e.to_string())?)
-        .ok_or("Não foi possível identificar o monitor")?;
-    let origin = monitor.position();
-    let size = monitor.size();
-    let outer = window.outer_size().map_err(|e| e.to_string())?;
-    let target = position(
-        (origin.x, origin.y),
-        (size.width, size.height),
-        (outer.width, outer.height),
-        monitor.scale_factor(),
-    )?;
-    window.set_position(target).map_err(|e| e.to_string())?;
-    Ok(target)
+    let left = i64::from(origin.0);
+    let top = i64::from(origin.1);
+    let gap = (8.0 * scale).round() as i64;
+    let x = i64::from(widget.0) - gap - i64::from(panel.0);
+    if x < left {
+        return Err("Monitor sem espaço para o painel à esquerda".into());
+    }
+    let center = i64::from(widget.1) + i64::from(widget.3) / 2;
+    let y = (center - i64::from(panel.1) / 2)
+        .clamp(top, top + i64::from(monitor.1) - i64::from(panel.1));
+    Ok(PhysicalPosition::new(
+        i32::try_from(x).map_err(|_| "Coordenada X inválida")?,
+        i32::try_from(y).map_err(|_| "Coordenada Y inválida")?,
+    ))
 }
 
 #[cfg(test)]
@@ -85,5 +97,101 @@ mod tests {
     fn invalid_geometry() {
         assert!(position((0, 0), (1920, 1080), (64, 64), 0.0).is_err());
         assert!(position((0, 0), (1920, 1080), (2000, 64), 1.0).is_err());
+    }
+
+    // panel_position tests — verify 1080p@1× and 4K@2×
+    #[test]
+    fn panel_1080p_scale1() {
+        // widget 48×48 at (1856,516); panel 248×128
+        let widget = (1856_i32, 516_i32, 48_u32, 48_u32);
+        let result = panel_position((0, 0), (1920, 1080), widget, (248, 128), 1.0).unwrap();
+        assert_eq!(result, PhysicalPosition::new(1600, 476));
+    }
+
+    #[test]
+    fn panel_4k_scale2() {
+        // widget 96×96 at (3712,1032); panel 496×256
+        let widget = (3712_i32, 1032_i32, 96_u32, 96_u32);
+        let result = panel_position((0, 0), (3840, 2160), widget, (496, 256), 2.0).unwrap();
+        assert_eq!(result, PhysicalPosition::new(3200, 952));
+    }
+
+    #[test]
+    fn panel_widget_position_independent_of_panel_size() {
+        // Different panel sizes must not shift the widget anchor point.
+        let w1 =
+            panel_position((0, 0), (1920, 1080), (1856, 516, 48, 48), (248, 128), 1.0).unwrap();
+        let w2 = panel_position((0, 0), (1920, 1080), (1856, 516, 48, 48), (100, 80), 1.0).unwrap();
+        // Widget at 1856: both panels have right edge at widget.x - gap
+        assert_eq!(w1.x + 248_i32, 1856 - 8);
+        assert_eq!(w2.x + 100_i32, 1856 - 8);
+    }
+
+    #[test]
+    fn panel_negative_origin() {
+        // Widget on a secondary monitor to the left of primary
+        let widget = (-100_i32, 500_i32, 48_u32, 48_u32);
+        let result = panel_position((-1920, 0), (1920, 1080), widget, (200, 100), 1.0).unwrap();
+        assert_eq!(result.x, -100 - 8 - 200); // = -308
+        assert_eq!(result.y, 500 + 24 - 50); // center=524, y=524-50=474
+    }
+
+    #[test]
+    fn panel_fractional_scale_125() {
+        // 1920×1080 @ 1.25: widget 60×60 physical at (1828,510)
+        let ws = (48.0_f64 * 1.25_f64).round() as u32; // 60
+        let pos = position((0, 0), (1920, 1080), (ws, ws), 1.25).unwrap();
+        let widget = (pos.x, pos.y, ws, ws);
+        let pw = (200_f64 * 1.25).round() as u32; // 250
+        let ph = (100_f64 * 1.25).round() as u32; // 125
+        let result = panel_position((0, 0), (1920, 1080), widget, (pw, ph), 1.25).unwrap();
+        // gap = round(8 * 1.25) = 10
+        let expected_x = pos.x - 10 - pw as i32;
+        assert_eq!(result.x, expected_x);
+    }
+
+    #[test]
+    fn panel_clamped_to_top() {
+        // Widget near top → panel y clamped to origin.y
+        let widget = (1856_i32, 0_i32, 48_u32, 48_u32);
+        let result = panel_position((0, 0), (1920, 1080), widget, (200, 400), 1.0).unwrap();
+        assert_eq!(result.y, 0); // clamped to top
+    }
+
+    #[test]
+    fn panel_clamped_to_bottom() {
+        // Widget near bottom → panel y clamped so it doesn't exceed monitor
+        let widget = (1856_i32, 1040_i32, 48_u32, 48_u32);
+        let result = panel_position((0, 0), (1920, 1080), widget, (200, 400), 1.0).unwrap();
+        assert_eq!(result.y, 1080 - 400); // clamped to bottom
+    }
+
+    #[test]
+    fn panel_too_wide_for_monitor_error() {
+        // Panel wider than monitor → Err
+        assert!(
+            panel_position((0, 0), (1920, 1080), (1856, 516, 48, 48), (2000, 100), 1.0).is_err()
+        );
+    }
+
+    #[test]
+    fn panel_no_space_left_error() {
+        // Widget at x=0, gap=8, panel_w=100 → x would be negative relative to monitor
+        assert!(panel_position((0, 0), (1920, 1080), (0, 516, 48, 48), (100, 100), 1.0).is_err());
+    }
+
+    #[test]
+    fn panel_invalid_scale_error() {
+        assert!(
+            panel_position((0, 0), (1920, 1080), (1856, 516, 48, 48), (200, 100), 0.0).is_err()
+        );
+        assert!(panel_position(
+            (0, 0),
+            (1920, 1080),
+            (1856, 516, 48, 48),
+            (200, 100),
+            f64::NAN
+        )
+        .is_err());
     }
 }

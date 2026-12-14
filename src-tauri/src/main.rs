@@ -1,6 +1,7 @@
 mod anchor;
 mod capture;
 mod report;
+mod shell;
 mod store;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
@@ -74,9 +75,10 @@ async fn cancel_report(
     s.cancel_report()
 }
 
-/// Called by the main window. Hides main, captures, creates the capture-overlay
-/// window and waits for the user to confirm or cancel via the overlay.
-/// Returns the final cropped PNG as base64, or null on cancel.
+/// Called by the main window. Hides main and widget via CaptureVisibility,
+/// captures, creates the capture-overlay window and waits for the user to
+/// confirm or cancel via the overlay. Returns the final cropped PNG as
+/// base64, or null on cancel.
 #[tauri::command]
 async fn capture_screenshot(
     app: tauri::AppHandle,
@@ -86,15 +88,20 @@ async fn capture_screenshot(
         return Err("Comando não permitido para esta janela".into());
     }
 
-    type CaptureChannelPair = (
+    type CaptureResult = CommandResult<(
         std::sync::mpsc::Receiver<Option<String>>,
         std::sync::mpsc::SyncSender<Option<String>>,
-    );
-    // Phase 1: capture frame in a blocking thread to avoid blocking async runtime.
-    let (rx, cancel_tx) = tauri::async_runtime::spawn_blocking({
+        shell::CaptureVisibility,
+    )>;
+
+    // Phase 1: Acquire visibility guard, verify state, capture frame.
+    // All blocking native calls happen here so we do not block the async runtime.
+    let (rx, cancel_tx, visibility) = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
-        let window = window.clone();
-        move || -> CommandResult<CaptureChannelPair> {
+        move || -> CaptureResult {
+            // Begin hides panel + widget; dropping the guard restores the widget.
+            let visibility = shell::CaptureVisibility::begin(&app)?;
+
             let control = app.state::<CaptureControl>();
             let mut slot = control
                 .try_lock()
@@ -109,34 +116,25 @@ async fn capture_screenshot(
                     return Err("Inicie um relatório antes de capturar".into());
                 }
             }
-            window
-                .hide()
-                .map_err(|_| "Não foi possível ocultar o widget")?;
             std::thread::sleep(std::time::Duration::from_millis(350));
             let frame = match capture::Frame::capture_primary() {
                 Ok(f) => f,
-                Err(e) => {
-                    let _ = window.show();
-                    return Err(e);
-                }
+                Err(e) => return Err(e), // visibility dropped → widget restored
             };
             let preview = match frame.preview() {
                 Ok(p) => p,
-                Err(e) => {
-                    let _ = window.show();
-                    return Err(e);
-                }
+                Err(e) => return Err(e), // visibility dropped → widget restored
             };
             let (tx, rx) = std::sync::mpsc::sync_channel::<Option<String>>(1);
             let cancel_tx = tx.clone();
             *slot = Some(CaptureSession { frame, preview, tx });
-            Ok((rx, cancel_tx))
+            Ok((rx, cancel_tx, visibility))
         }
     })
     .await
     .map_err(|_| "Captura interrompida; reinicie o FaultQuill se necessário".to_string())??;
 
-    // Phase 2: position the overlay over the primary monitor.
+    // Phase 2: Position the overlay over the primary monitor.
     let monitor = app.primary_monitor().ok().flatten();
     let (ox, oy, ow, oh) = match monitor {
         Some(m) => {
@@ -155,7 +153,7 @@ async fn capture_screenshot(
                 .try_lock()
                 .map(|mut s| *s = None)
                 .ok();
-            let _ = window.show();
+            // visibility dropped → widget restored
             return Err("Não foi possível obter informações do monitor principal".into());
         }
     };
@@ -182,7 +180,7 @@ async fn capture_screenshot(
                 .try_lock()
                 .map(|mut s| *s = None)
                 .ok();
-            let _ = window.show();
+            // visibility dropped → widget restored
             return Err(format!("Não foi possível criar o capturador: {e}"));
         }
     };
@@ -197,27 +195,26 @@ async fn capture_screenshot(
     if let Err(e) = overlay.show() {
         // Close the created window even if mapping failed.
         let destroy = overlay.destroy();
-        // Keep main usable; always attempt all cleanup operations.
+        // Keep state consistent; always attempt all cleanup operations.
         let clear = app
             .state::<CaptureControl>()
             .lock()
             .map(|mut s| *s = None)
             .map_err(|_| "Capture lock poisoned");
-        let show = window.show();
         if let Err(err) = destroy {
             eprintln!("FaultQuill overlay cleanup: {err}");
         }
         if let Err(err) = clear {
             eprintln!("FaultQuill capture cleanup: {err}");
         }
-        if let Err(err) = show {
-            eprintln!("FaultQuill main restore: {err}");
-        }
+        // visibility dropped → widget restored
         return Err(format!("Não foi possível exibir o capturador: {e}"));
     }
 
+    // Phase 3: Wait for user decision.
     let received = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
-    // Do not return before cleanup, even if the receiver failed.
+
+    // Phase 4: Destroy overlay, clear capture state, then drop visibility guard.
     // A window already destroyed by the WM is an ordinary cancellation path.
     if app.get_webview_window("capture-overlay").is_some() {
         if let Err(e) = overlay.destroy() {
@@ -231,16 +228,9 @@ async fn capture_screenshot(
             .map(|mut slot| *slot = None)
             .map_err(|_| "Não foi possível limpar o estado da captura".to_string())
     };
-    let show_result = window
-        .show()
-        .map_err(|e| format!("Não foi possível restaurar o widget: {e}"));
-    if show_result.is_ok() {
-        if let Err(e) = window.set_focus() {
-            eprintln!("FaultQuill widget focus: {e}");
-        }
-    }
+    // Widget is restored here; panel stays hidden — React shows form/notice as needed.
+    drop(visibility);
     clear_result?;
-    show_result?;
     match received {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(_)) => Err("Canal de captura encerrado sem resultado".into()),
@@ -393,18 +383,6 @@ async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Com
     .map_err(|_| "Falha na tarefa de exportação; confira o destino e o rascunho")?
 }
 
-#[tauri::command]
-async fn anchor_window(window: tauri::WebviewWindow) -> CommandResult<(i32, i32)> {
-    let target = anchor::apply(&window)?;
-    Ok((target.x, target.y))
-}
-
-#[tauri::command]
-async fn read_window_position(window: tauri::WebviewWindow) -> CommandResult<(i32, i32)> {
-    let p = window.outer_position().map_err(|e| e.to_string())?;
-    Ok((p.x, p.y))
-}
-
 #[cfg(target_os = "linux")]
 fn configure_window_backend() {
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
@@ -430,10 +408,21 @@ fn main() {
             app.manage(Mutex::new(s));
             app.manage(CaptureControl::new(None));
             app.manage(ExportControl::default());
+            app.manage(shell::Shell::default());
 
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = anchor::apply(&window);
+            // Prevent external close requests on main and widget windows.
+            // Explicit exit goes through quit_shell; the widget is never closeable.
+            for label in ["main", "widget"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    win.on_window_event(|event| {
+                        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                            api.prevent_close();
+                        }
+                    });
+                }
             }
+
+            shell::start_reconciler(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -446,8 +435,12 @@ fn main() {
             discard_capture,
             add_item,
             save_report,
-            anchor_window,
-            read_window_position,
+            shell::widget_snapshot,
+            shell::publish_widget,
+            shell::widget_toggle,
+            shell::show_panel,
+            shell::hide_panel,
+            shell::quit_shell,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill");

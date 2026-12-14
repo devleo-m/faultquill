@@ -10,8 +10,12 @@ fn main() {
             "discard_capture",
             "add_item",
             "save_report",
-            "anchor_window",
-            "read_window_position",
+            "widget_snapshot",
+            "publish_widget",
+            "widget_toggle",
+            "show_panel",
+            "hide_panel",
+            "quit_shell",
         ]),
     ))
     .expect("failed to configure FaultQuill build");

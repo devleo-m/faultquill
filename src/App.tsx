@@ -1,26 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { BrandMark, Icon } from "./Icons";
+import { flushSync } from "react-dom";
+import { listen } from "@tauri-apps/api/event";
+import { Icon } from "./Icons";
 import ObservationForm from "./ObservationForm";
 import {
+  type PanelKind,
   type ReportState,
+  type WidgetStatus,
   addItem,
   captureScreenshot,
-  destroyWindow,
   getReportState,
-  resizeWindow,
+  hidePanel,
+  publishWidget,
+  quitShell,
   saveReport,
+  showPanel,
   startReport,
-  verifyAnchor,
 } from "./native";
-
-const SIZE = {
-  button: [76, 76],
-  idleMenu: [260, 136],
-  activeMenu: [260, 158],
-  form: [324, 460],
-  success: [324, 112],
-  error: [324, 200],
-} as const;
 
 type View = "button" | "menu" | "capturing" | "write" | "capture" | "notice";
 type Notice = { kind: "success" | "error"; message: string };
@@ -31,6 +27,7 @@ export default function App() {
     item_count: 0,
   });
   const [ready, setReady] = useState(false);
+  const [listenerReady, setListenerReady] = useState(false);
   const [view, setView] = useState<View>("button");
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
@@ -42,9 +39,14 @@ export default function App() {
   const mounted = useRef(false);
   const generation = useRef(0);
   const initialRequest = useRef<Promise<ReportState> | null>(null);
-  const fab = useRef<HTMLButtonElement>(null);
+  const actionRef = useRef<() => void>(() => {});
+  const publishQueue = useRef<Promise<void>>(Promise.resolve());
+  // Tracks the current view without stale-closure issues inside run()'s catch.
+  // Updated synchronously before flushSync so the catch block sees the
+  // committed view even when React hasn't re-rendered the outer closure yet.
+  const viewRef = useRef<View>("button");
 
-  // Exactly one action may resize or use the native report/capture API at a time.
+  // Exactly one action may use the native report/capture API at a time.
   // A ref guards even before React commits the disabled state.
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
@@ -55,7 +57,8 @@ export default function App() {
     } catch (e) {
       // Unexpected failures must not become unhandled promise rejections.
       console.error("FaultQuill:", e);
-      if (view === "write" || view === "capture") setError(String(e));
+      if (viewRef.current === "write" || viewRef.current === "capture")
+        setError(String(e));
       else await showNotice("error", String(e));
     } finally {
       lock.current = false;
@@ -63,9 +66,18 @@ export default function App() {
     }
   }
 
-  async function size(target: readonly [number, number]) {
-    await resizeWindow(target[0], target[1]);
-    await verifyAnchor();
+  // Render new content then show the panel — prevents flash of stale content.
+  async function present(
+    next: View,
+    kind: PanelKind,
+    prepare?: () => void,
+  ): Promise<void> {
+    viewRef.current = next;
+    flushSync(() => {
+      prepare?.();
+      setView(next);
+    });
+    await showPanel(kind);
   }
 
   function clearForm() {
@@ -76,36 +88,32 @@ export default function App() {
   }
 
   async function button() {
-    await size(SIZE.button);
+    await hidePanel();
     setNotice(null);
     setError(null);
     setView("button");
   }
 
   async function showNotice(kind: Notice["kind"], message: string) {
-    setError(null);
-    setNotice({ kind, message });
-    setView("notice");
-    // If resizing fails, keep the notice in the DOM and report the error;
-    // never retry an already committed native save.
+    const panelKind: PanelKind = kind === "error" ? "error" : "success";
     try {
-      await size(kind === "error" ? SIZE.error : SIZE.success);
+      await present("notice", panelKind, () => {
+        setError(null);
+        setNotice({ kind, message });
+      });
     } catch (e) {
-      console.error("Falha ao dimensionar notificação:", e);
+      console.error("Falha ao exibir notificação:", e);
       setError(`Não foi possível ajustar a janela: ${String(e)}`);
     }
   }
 
+  // Initial load — fetch report state and mark ready.
   useEffect(() => {
     mounted.current = true;
     const token = ++generation.current;
     void (async () => {
       try {
-        initialRequest.current ??= (async () => {
-          const state = await getReportState();
-          await verifyAnchor();
-          return state;
-        })();
+        initialRequest.current ??= getReportState();
         const state = await initialRequest.current;
         if (!mounted.current || generation.current !== token) return;
         setReport(state);
@@ -121,7 +129,54 @@ export default function App() {
     };
   }, []);
 
-  // The only timer is notification lifetime; no timers manage menu/capture.
+  // Listen for toggle requests forwarded from the widget window.
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    void listen("fq:widget-toggle", () => actionRef.current())
+      .then((stop) => {
+        if (!alive) {
+          stop();
+          return;
+        }
+        off = stop;
+        setListenerReady(true);
+      })
+      .catch((e) => {
+        if (alive) void showNotice("error", String(e));
+      });
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+
+  // Keep actionRef pointing at the current toggleMenu closure.
+  useEffect(() => {
+    actionRef.current = toggleMenu;
+  });
+
+  // Publish widget status whenever observable state changes.
+  useEffect(() => {
+    let alive = true;
+    const status: WidgetStatus = {
+      ready: ready && listenerReady,
+      active: report.active,
+      item_count: report.item_count,
+      busy,
+      menu_open: view === "menu",
+    };
+    publishQueue.current = publishQueue.current
+      .then(() => {
+        if (alive) return publishWidget(status);
+      })
+      .catch(console.error);
+    return () => {
+      alive = false;
+    };
+  }, [ready, listenerReady, report, busy, view]);
+
+  // Success notice auto-dismisses after 2500ms.
   useEffect(() => {
     if (view !== "notice" || notice?.kind !== "success" || busy || error)
       return;
@@ -163,15 +218,16 @@ export default function App() {
     };
   }, [view, ready]);
 
-  useEffect(() => {
-    if (view === "button" && !busy && ready) {
-      // Restore focus only within an already focused native window.
-      if (document.hasFocus()) fab.current?.focus({ preventScroll: true });
-    }
-  }, [view, busy, ready]);
-
   function toggleMenu() {
-    if (!ready || view === "capturing") return;
+    // Ignore toggle while form/notice/capture in progress — do not lose data.
+    if (
+      !ready ||
+      view === "capturing" ||
+      view === "write" ||
+      view === "capture" ||
+      view === "notice"
+    )
+      return;
     void run(async () => {
       if (view === "menu") {
         await button();
@@ -180,8 +236,7 @@ export default function App() {
       setError(null);
       setNotice(null);
       try {
-        await size(report.active ? SIZE.activeMenu : SIZE.idleMenu);
-        setView("menu");
+        await present("menu", report.active ? "active_menu" : "idle_menu");
       } catch (e) {
         await showNotice(
           "error",
@@ -207,8 +262,7 @@ export default function App() {
     void run(async () => {
       clearForm();
       try {
-        await size(SIZE.form);
-        setView("write");
+        await present("write", "form");
       } catch (e) {
         await showNotice("error", String(e));
       }
@@ -219,31 +273,23 @@ export default function App() {
     if (!report.active) return;
     void run(async () => {
       clearForm();
+      // Hide panel before capture; Rust's CaptureVisibility also hides it,
+      // but calling hidePanel first keeps the JS state consistent.
       setView("capturing");
+      await hidePanel();
       let result: string | null;
       try {
-        // Rust owns overlay creation/teardown. No resize or anchor while pending.
         result = await captureScreenshot();
       } catch (e) {
         await showNotice("error", `Não foi possível capturar: ${String(e)}`);
         return;
       }
       if (result === null) {
-        try {
-          await button();
-        } catch (e) {
-          await showNotice("error", String(e));
-        }
+        await button();
         return;
       }
-      // Preserve confirmed PNG even if the native form resize fails.
-      setImage(result);
-      setView("capture");
-      try {
-        await size(SIZE.form);
-      } catch (e) {
-        setError(`Não foi possível ajustar o formulário: ${String(e)}`);
-      }
+      // Commit image to DOM then show the panel to avoid flash of stale content.
+      await present("capture", "form", () => setImage(result));
     });
   }
 
@@ -286,7 +332,7 @@ export default function App() {
   function quit() {
     void run(async () => {
       try {
-        await destroyWindow();
+        await quitShell();
       } catch (e) {
         await showNotice("error", String(e));
       }
@@ -322,119 +368,94 @@ export default function App() {
   }
 
   return (
-    <div
-      className="widget"
-      onClick={(event) => {
-        if (view === "menu" && event.target === event.currentTarget)
-          closeMenu();
-      }}
-    >
-      <div className="menu-wrap">
-        {view === "menu" && (
-          <div className="menu" id="faultquill-actions">
-            {!report.active ? (
-              <>
-                <button
-                  type="button"
-                  className="menu-item accent"
-                  disabled={busy}
-                  onClick={start}
-                >
-                  <Icon name="play" /> Iniciar relatório
-                </button>
-                <div className="menu-divider" />
-                <button
-                  type="button"
-                  className="menu-item"
-                  disabled={busy}
-                  onClick={quit}
-                >
-                  <Icon name="power" /> Sair
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="menu-item"
-                  disabled={busy}
-                  onClick={capture}
-                >
-                  <Icon name="camera" /> Print
-                </button>
-                <button
-                  type="button"
-                  className="menu-item"
-                  disabled={busy}
-                  onClick={write}
-                >
-                  <Icon name="pen" /> Escrever
-                </button>
-                <div className="menu-divider" />
-                <button
-                  type="button"
-                  className="menu-item accent"
-                  disabled={busy}
-                  onClick={finalize}
-                >
-                  <Icon name="flag" /> Finalizar
-                </button>
-              </>
-            )}
-          </div>
-        )}
-        {view === "notice" && notice && (
-          <div
-            className="fq-notice"
-            data-kind={notice.kind}
-            role={notice.kind === "error" ? "alert" : "status"}
-          >
-            <Icon name={notice.kind === "error" ? "alert" : "check"} />
-            <div className="notice-content">
-              <p>{notice.message}</p>
-              {!ready && (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={busy}
-                  onClick={retryInitialisation}
-                >
-                  Tentar novamente
-                </button>
-              )}
-              {error && <p className="notice-detail">{error}</p>}
-            </div>
-            {ready && (
+    <div className="panel-root">
+      {view === "menu" && (
+        <div className="menu" id="faultquill-actions">
+          {!report.active ? (
+            <>
               <button
                 type="button"
-                className="icon-button"
-                aria-label="Dispensar notificação"
+                className="menu-item accent"
                 disabled={busy}
-                onClick={closeMenu}
+                onClick={start}
               >
-                <Icon name="close" />
+                <Icon name="play" /> Iniciar relatório
+              </button>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={quit}
+              >
+                <Icon name="power" /> Sair
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={capture}
+              >
+                <Icon name="camera" /> Print
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={write}
+              >
+                <Icon name="pen" /> Escrever
+              </button>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                className="menu-item accent"
+                disabled={busy}
+                onClick={finalize}
+              >
+                <Icon name="flag" /> Finalizar
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {view === "notice" && notice && (
+        <div
+          className="fq-notice"
+          data-kind={notice.kind}
+          role={notice.kind === "error" ? "alert" : "status"}
+        >
+          <Icon name={notice.kind === "error" ? "alert" : "check"} />
+          <div className="notice-content">
+            <p>{notice.message}</p>
+            {!ready && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={retryInitialisation}
+              >
+                Tentar novamente
               </button>
             )}
+            {error && <p className="notice-detail">{error}</p>}
           </div>
-        )}
-        <button
-          ref={fab}
-          type="button"
-          className={`fab${report.active ? " fab-active" : ""}`}
-          onClick={toggleMenu}
-          disabled={!ready || busy || view === "capturing"}
-          aria-label="FaultQuill"
-          aria-expanded={view === "menu"}
-          aria-controls={view === "menu" ? "faultquill-actions" : undefined}
-        >
-          <BrandMark />
-          {report.active && report.item_count > 0 && (
-            <span className="fab-badge" aria-hidden="true">
-              {report.item_count > 999 ? "999+" : report.item_count}
-            </span>
+          {ready && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Dispensar notificação"
+              disabled={busy}
+              onClick={closeMenu}
+            >
+              <Icon name="close" />
+            </button>
           )}
-        </button>
-      </div>
+        </div>
+      )}
       {view !== "notice" && error && (
         <p className="error-msg" role="alert">
           {error}
