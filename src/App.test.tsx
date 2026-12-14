@@ -519,7 +519,7 @@ describe("finalize flow", () => {
     fireEvent.click(fab);
     fireEvent.click(await screen.findByRole("button", { name: "Finalizar" }));
     const status = await screen.findByRole("status");
-    expect(status.textContent).toContain("Relatório salvo");
+    expect(status.textContent).toContain("Relatório ZIP salvo");
     expect(native.saveReport).toHaveBeenCalledTimes(1);
     // After dismiss FAB shows idle menu (no Finalizar)
     fireEvent.click(

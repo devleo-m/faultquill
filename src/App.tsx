@@ -279,7 +279,7 @@ export default function App() {
         return;
       }
       setReport({ active: false, item_count: 0 });
-      await showNotice("success", "Relatório salvo");
+      await showNotice("success", "Relatório ZIP salvo");
     });
   }
 

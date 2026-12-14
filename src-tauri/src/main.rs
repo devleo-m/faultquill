@@ -11,6 +11,31 @@ use tauri_plugin_dialog::DialogExt;
 type CommandResult<T> = Result<T, String>;
 type ManagedStore = Mutex<store::Store>;
 
+#[derive(Default)]
+struct ExportControl(std::sync::atomic::AtomicBool);
+
+struct ExportGuard<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for ExportGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+fn utc_date(now_secs: u64) -> String {
+    let days = now_secs / 86400;
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z % 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 struct CaptureSession {
     frame: capture::Frame,
     preview: capture::Preview,
@@ -26,13 +51,25 @@ async fn get_report_state(state: State<'_, ManagedStore>) -> CommandResult<store
 }
 
 #[tauri::command]
-async fn start_report(state: State<'_, ManagedStore>) -> CommandResult<store::ReportState> {
+async fn start_report(
+    state: State<'_, ManagedStore>,
+    export: State<'_, ExportControl>,
+) -> CommandResult<store::ReportState> {
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     let s = state.lock().map_err(|_| "Store lock failed")?;
     s.start_report()
 }
 
 #[tauri::command]
-async fn cancel_report(state: State<'_, ManagedStore>) -> CommandResult<()> {
+async fn cancel_report(
+    state: State<'_, ManagedStore>,
+    export: State<'_, ExportControl>,
+) -> CommandResult<()> {
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     let s = state.lock().map_err(|_| "Store lock failed")?;
     s.cancel_report()
 }
@@ -277,10 +314,14 @@ async fn discard_capture(app: tauri::AppHandle, window: tauri::WebviewWindow) ->
 #[tauri::command]
 async fn add_item(
     state: State<'_, ManagedStore>,
+    export: State<'_, ExportControl>,
     title: String,
     text: String,
     image_base64: Option<String>,
 ) -> CommandResult<store::ReportState> {
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     let image_bytes = if let Some(b64) = image_base64 {
         if b64.len() > capture::MAX_PNG.div_ceil(3) * 4 {
             return Err("Imagem excede o limite permitido".into());
@@ -295,59 +336,61 @@ async fn add_item(
 }
 
 #[tauri::command]
-async fn save_report(app: tauri::AppHandle, state: State<'_, ManagedStore>) -> CommandResult<bool> {
-    let (items, draft_dir) = {
+async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> CommandResult<bool> {
+    use std::sync::atomic::Ordering;
+    if window.label() != "main" {
+        return Err("Comando não permitido para esta janela".into());
+    }
+    let export = app.state::<ExportControl>();
+    if export
+        .0
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("Uma exportação já está em andamento".into());
+    }
+    let _guard = ExportGuard(&export.0);
+    {
+        let state = app.state::<ManagedStore>();
         let s = state.lock().map_err(|_| "Store lock failed")?;
-        match s.take_draft()? {
-            Some(v) => v,
-            None => return Err("Nenhum relatório ativo para salvar".into()),
+        if !s.get_state()?.active {
+            return Err("Nenhum relatório ativo para salvar".into());
         }
-    };
-
-    let now_secs = store::now_unix().unwrap_or(0);
+    }
+    let now_secs = store::now_unix()?;
     let stem = format!("relatorio_{now_secs}");
-    let date = {
-        let days = now_secs / 86400;
-        let z = days + 719468;
-        let era = z / 146097;
-        let doe = z % 146097;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = if m <= 2 { y + 1 } else { y };
-        format!("{y:04}-{m:02}-{d:02}")
-    };
-
+    let date = utc_date(now_secs);
+    let dialog_app = app.clone();
     let path = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+        dialog_app
+            .dialog()
             .file()
-            .set_title("Salvar relatório")
-            .add_filter("Markdown", &["md"])
-            .set_file_name(format!("{stem}.md"))
+            .set_title("Salvar relatório ZIP")
+            .add_filter("Relatório ZIP", &["zip"])
+            .set_file_name(format!("{stem}.zip"))
             .blocking_save_file()
     })
     .await
-    .map_err(|_| "Dialog task failed")?;
-
+    .map_err(|_| "Falha no seletor de destino")?;
     let Some(path) = path else {
         return Ok(false);
     };
-
-    let dest = path
+    let chosen = path
         .into_path()
         .map_err(|_| "Caminho de destino inválido")?;
-
-    report::generate(&items, &draft_dir, &dest, &date)?;
-
-    {
+    let private_root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let work_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || -> CommandResult<bool> {
+        let dest = report::destination(&chosen, &private_root)?;
+        let state = work_app.state::<ManagedStore>();
         let s = state.lock().map_err(|_| "Store lock failed")?;
-        s.cancel_report()?;
-    }
-
-    Ok(true)
+        let (items, draft_dir) = s.take_draft()?.ok_or("Nenhum relatório ativo")?;
+        report::generate(&items, &draft_dir, &dest, &date)?;
+        s.complete_export()?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| "Falha na tarefa de exportação; confira o destino e o rascunho")?
 }
 
 #[tauri::command]
@@ -386,6 +429,7 @@ fn main() {
             let s = store::Store::open(&data_dir).map_err(std::io::Error::other)?;
             app.manage(Mutex::new(s));
             app.manage(CaptureControl::new(None));
+            app.manage(ExportControl::default());
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = anchor::apply(&window);
@@ -416,26 +460,11 @@ mod tests {
         assert_eq!(2 + 2, 4);
     }
 
-    fn utc_date(now_secs: u64) -> String {
-        let days = now_secs / 86400;
-        let z = days + 719468;
-        let era = z / 146097;
-        let doe = z % 146097;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = if m <= 2 { y + 1 } else { y };
-        format!("{y:04}-{m:02}-{d:02}")
-    }
-
     #[test]
     fn utc_date_known_timestamps() {
-        assert_eq!(utc_date(0), "1970-01-01");
-        assert_eq!(utc_date(1797206400), "2026-12-14");
-        assert_eq!(utc_date(951782400), "2000-02-29");
-        assert_eq!(utc_date(1797206399), "2026-12-13");
+        assert_eq!(super::utc_date(0), "1970-01-01");
+        assert_eq!(super::utc_date(1797206400), "2026-12-14");
+        assert_eq!(super::utc_date(951782400), "2000-02-29");
+        assert_eq!(super::utc_date(1797206399), "2026-12-13");
     }
 }
