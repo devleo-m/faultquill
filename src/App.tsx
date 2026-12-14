@@ -40,12 +40,9 @@ export default function App() {
   const mounted = useRef(false);
   const generation = useRef(0);
   const initialRequest = useRef<Promise<ReportState> | null>(null);
-  // Updated to (focus: boolean) => void to support widgetOpen contract.
   const actionRef = useRef<(focus: boolean) => void>(() => {});
   const publishQueue = useRef<Promise<void>>(Promise.resolve());
-  // Tracks the current view without stale-closure issues inside run()'s catch.
   const viewRef = useRef<View>("button");
-  // reportRef mirrors the report state for use inside async closures.
   const reportRef = useRef(report);
 
   // Exactly one action may use the native report/capture API at a time.
@@ -66,14 +63,13 @@ export default function App() {
     }
   }
 
-  // Helper: update viewRef before setView to prevent stale-closure issues.
   function setCurrentView(v: View) {
     viewRef.current = v;
     setView(v);
   }
 
   // Render new content then show the panel — prevents flash of stale content.
-  // focus defaults to true for form kinds, false for menu/notice.
+  // Focus defaults to true for form kinds, false for menu/notice.
   async function present(
     next: View,
     kind: PanelKind,
@@ -95,6 +91,7 @@ export default function App() {
     setError(null);
   }
 
+  // Keep the operation locked until the native panel is actually hidden.
   async function button() {
     await hidePanel();
     setNotice(null);
@@ -115,7 +112,6 @@ export default function App() {
     }
   }
 
-  // Initial load — fetch report state and mark ready.
   useEffect(() => {
     mounted.current = true;
     const token = ++generation.current;
@@ -138,8 +134,6 @@ export default function App() {
     };
   }, []);
 
-  // Listen for open requests forwarded from the widget window.
-  // Payload is `focus: boolean` — true when triggered by explicit click.
   useEffect(() => {
     let alive = true;
     let off: (() => void) | undefined;
@@ -163,17 +157,14 @@ export default function App() {
     };
   }, []);
 
-  // Keep actionRef pointing at the current openMenu closure.
   useEffect(() => {
     actionRef.current = openMenu;
   });
 
-  // Mirror report into a ref so openMenu closures see the latest value.
   useEffect(() => {
     reportRef.current = report;
   }, [report]);
 
-  // Publish widget status whenever observable state changes.
   useEffect(() => {
     let alive = true;
     const status: WidgetStatus = {
@@ -193,21 +184,18 @@ export default function App() {
     };
   }, [ready, listenerReady, report, busy, view]);
 
-  // Success notice auto-dismisses after 2500ms.
+  // Start the full 2500ms lifetime only after native showPanel has completed.
+  // Starting while busy can lose the timeout permanently if run() rejects it.
   useEffect(() => {
-    if (view !== "notice" || notice?.kind !== "success" || error) return;
+    if (view !== "notice" || notice?.kind !== "success" || busy || error)
+      return;
     const timer = setTimeout(() => {
-      void run(button);
+      if (viewRef.current === "notice") void run(button);
     }, 2500);
     return () => clearTimeout(timer);
-  }, [view, notice, error]);
+  }, [view, notice, busy, error]);
 
-  // Hover tracking: poll pointer position every 50ms while menu is open.
-  // Closes after 250ms continuously outside widget + panel + gap region.
-  // Does not steal focus or move the pointer.
-  //
-  // Limitation: when the menu was opened solely by hover (no keyboard focus),
-  // Esc belongs to the active application. Only Esc in a focused menu closes it.
+  // Poll only while a menu is visible. Native geometry includes the gap.
   useEffect(() => {
     if (view !== "menu" || busy) return;
     let alive = true;
@@ -245,14 +233,9 @@ export default function App() {
     };
   }, [view, busy]);
 
+  // Same serialized close path for Esc, hover and dismiss button.
   function closeMenu() {
     void run(button);
-  }
-  function dismiss() {
-    setCurrentView("button");
-    setNotice(null);
-    setError(null);
-    void hidePanel();
   }
   function cancelForm() {
     void run(async () => {
@@ -264,18 +247,16 @@ export default function App() {
   useEffect(() => {
     function key(event: KeyboardEvent) {
       if (event.key !== "Escape" || lock.current || !ready) return;
-      if (view === "menu" || view === "notice") {
+      if (viewRef.current === "menu" || viewRef.current === "notice") {
         event.preventDefault();
         closeMenu();
-      } else if (view === "write" || view === "capture") {
+      } else if (viewRef.current === "write" || viewRef.current === "capture") {
         event.preventDefault();
         cancelForm();
       }
     }
     function blur() {
-      // Only close if the panel was explicitly focused (click-opened menu).
-      // Hover-opened menus don't steal focus, so blur won't fire for them.
-      if (view === "menu" && !lock.current) closeMenu();
+      if (viewRef.current === "menu" && !lock.current) closeMenu();
     }
     window.addEventListener("keydown", key);
     window.addEventListener("blur", blur);
@@ -286,7 +267,6 @@ export default function App() {
   }, [view, ready]);
 
   function openMenu(focus: boolean) {
-    // Guard: ignore if not ready, operation in progress, or incompatible view.
     if (
       !ready ||
       lock.current ||
@@ -296,7 +276,6 @@ export default function App() {
       viewRef.current === "notice"
     )
       return;
-    // Menu already open: hover does nothing; click re-presents with focus.
     if (viewRef.current === "menu") {
       if (focus) {
         void run(async () => {
@@ -346,7 +325,7 @@ export default function App() {
   }
 
   function capture() {
-    if (!report.active) return;
+    if (!reportRef.current.active) return;
     void run(async () => {
       clearForm();
       setCurrentView("capturing");
@@ -526,7 +505,7 @@ export default function App() {
               className="icon-button"
               aria-label="Dispensar notificação"
               disabled={busy}
-              onClick={dismiss}
+              onClick={closeMenu}
             >
               <Icon name="close" />
             </button>
