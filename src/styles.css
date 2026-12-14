@@ -46,7 +46,10 @@ body {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.25s ease;
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.25s ease;
   position: relative;
   flex-shrink: 0;
   opacity: 0.32;
@@ -252,7 +255,7 @@ body {
   border: 1.5px solid var(--border);
   display: block;
   max-height: 120px;
-  object-fit: cover;
+  object-fit: contain;
 }
 
 .form-actions {
@@ -340,4 +343,62 @@ body {
 
 .toast-icon {
   font-size: 1.1rem;
+}
+
+.capture-editor {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #18171c;
+  color: #f5f3fa;
+  z-index: 500;
+  overflow: hidden;
+}
+.capture-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  flex-wrap: wrap;
+  background: #35313f;
+}
+.capture-toolbar span {
+  font-size: 13px;
+}
+.capture-toolbar button {
+  font: inherit;
+  font-size: 13px;
+  border: 1px solid #625970;
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: #f5f3fa;
+  background: #18171c;
+  cursor: pointer;
+}
+.capture-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.capture-toolbar .capture-confirm {
+  background: #a78bfa;
+  color: #18171c;
+}
+.capture-surface {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: block;
+  touch-action: none;
+  cursor: crosshair;
+  height: 0;
+}
+/* Display the entire saved crop, not an additional clipped preview. */
+.preview-img {
+  object-fit: contain;
+}
+.form-card {
+  max-height: 100%;
+  overflow-y: auto;
 }

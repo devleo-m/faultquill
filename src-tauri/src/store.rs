@@ -99,8 +99,8 @@ impl Store {
             .take(MAX_DRAFT_JSON + 1)
             .read_to_end(&mut bytes)
             .map_err(fail("Cannot read draft"))?;
-        let d: DraftFile = serde_json::from_slice(&bytes)
-            .map_err(|_| String::from("Invalid draft format"))?;
+        let d: DraftFile =
+            serde_json::from_slice(&bytes).map_err(|_| String::from("Invalid draft format"))?;
         Ok(Some(d))
     }
 
@@ -171,8 +171,7 @@ impl Store {
                 .map_err(fail("Cannot save evidence image"))?;
             f.write_all(&bytes)
                 .map_err(fail("Cannot write evidence image"))?;
-            f.sync_all()
-                .map_err(fail("Cannot sync evidence image"))?;
+            f.sync_all().map_err(fail("Cannot sync evidence image"))?;
             Some(name)
         } else {
             None
@@ -182,7 +181,11 @@ impl Store {
         if title.is_empty() && text.is_empty() && image_file.is_none() {
             return Err("Item must have at least a title, text, or image".into());
         }
-        draft.items.push(DraftItem { title, text, image_file });
+        draft.items.push(DraftItem {
+            title,
+            text,
+            image_file,
+        });
         self.write_draft(&draft)?;
         self.get_state()
     }
@@ -195,9 +198,7 @@ impl Store {
         }
         let recovery = self.draft_dir.join(format!(".recovery-{}", new_id()));
         fs::create_dir_all(&recovery).map_err(fail("Cannot create recovery dir"))?;
-        for entry in fs::read_dir(&self.draft_dir)
-            .map_err(fail("Cannot list draft directory"))?
-        {
+        for entry in fs::read_dir(&self.draft_dir).map_err(fail("Cannot list draft directory"))? {
             let entry = entry.map_err(fail("Cannot read draft entry"))?;
             let name = entry.file_name();
             let name = name.to_string_lossy();
@@ -226,8 +227,7 @@ mod tests {
     struct Tmp(PathBuf);
     impl Tmp {
         fn new(label: &str) -> Self {
-            let p = std::env::temp_dir()
-                .join(format!("fq-test-{label}-{}", Uuid::new_v4()));
+            let p = std::env::temp_dir().join(format!("fq-test-{label}-{}", Uuid::new_v4()));
             fs::create_dir_all(&p).unwrap();
             Self(p)
         }
@@ -263,8 +263,10 @@ mod tests {
         let s = tmp.store();
         s.start_report().unwrap();
 
-        s.add_item("Primeiro".into(), "Texto 1".into(), None).unwrap();
-        s.add_item("Segundo".into(), "Texto 2".into(), None).unwrap();
+        s.add_item("Primeiro".into(), "Texto 1".into(), None)
+            .unwrap();
+        s.add_item("Segundo".into(), "Texto 2".into(), None)
+            .unwrap();
         let state = s.add_item("Terceiro".into(), String::new(), None).unwrap();
         assert_eq!(state.item_count, 3);
 

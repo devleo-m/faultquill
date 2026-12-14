@@ -42,7 +42,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libwebkit2gtk-4.1-dev \
-            libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+            libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
+            libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev
       - name: Rust toolchain
         run: |
           rustup show
@@ -52,7 +54,6 @@ jobs:
         with:
           workspaces: |
             src-tauri
-            tools/capture-poc
             tools/qa
       - name: Install locked frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -63,12 +64,6 @@ jobs:
           cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
           cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - name: Capture PoC regression gate
-        run: |
-          cargo fmt --manifest-path tools/capture-poc/Cargo.toml --all -- --check
-          cargo clippy --manifest-path tools/capture-poc/Cargo.toml --all-targets --locked -- -D warnings
-          cargo test --manifest-path tools/capture-poc/Cargo.toml --locked
-          cargo build --manifest-path tools/capture-poc/Cargo.toml --release --locked
       - name: QA tools gate
         run: |
           cargo fmt --manifest-path tools/qa/Cargo.toml --all -- --check

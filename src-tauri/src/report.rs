@@ -15,12 +15,7 @@ fn fail(ctx: &str) -> impl FnOnce(std::io::Error) -> String + '_ {
 
 /// `date` is a pre-formatted "YYYY-MM-DD" string supplied by the caller (from
 /// the frontend, so it reflects the user's local timezone rather than UTC).
-pub fn generate(
-    items: &[DraftItem],
-    draft_dir: &Path,
-    dest_md: &Path,
-    date: &str,
-) -> Result<()> {
+pub fn generate(items: &[DraftItem], draft_dir: &Path, dest_md: &Path, date: &str) -> Result<()> {
     let parent = dest_md.parent().ok_or("Invalid destination path")?;
 
     let stem = dest_md
@@ -55,10 +50,7 @@ pub fn generate(
 
         if let Some(img_file) = &item.image_file {
             let evidence_name = format!("{n:03}.png");
-            let _ = writeln!(
-                md,
-                "![Evidência](./{stem}_evidencias/{evidence_name})\n"
-            );
+            let _ = writeln!(md, "![Evidência](./{stem}_evidencias/{evidence_name})\n");
             evidence_to_copy.push((draft_dir.join(img_file), evidence_name));
         }
     }
@@ -106,18 +98,23 @@ mod tests {
     struct Tmp(std::path::PathBuf);
     impl Tmp {
         fn new() -> Self {
-            let p = std::env::temp_dir()
-                .join(format!("fq-report-test-{}", Uuid::new_v4()));
+            let p = std::env::temp_dir().join(format!("fq-report-test-{}", Uuid::new_v4()));
             fs::create_dir_all(&p).unwrap();
             Self(p)
         }
     }
     impl Drop for Tmp {
-        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     fn item(title: &str, text: &str) -> DraftItem {
-        DraftItem { title: title.into(), text: text.into(), image_file: None }
+        DraftItem {
+            title: title.into(),
+            text: text.into(),
+            image_file: None,
+        }
     }
 
     #[test]
@@ -244,13 +241,18 @@ mod tests {
                 text: "Ao clicar no botão Salvar, nenhuma ação acontece.".into(),
                 image_file: Some("img-0001.png".into()),
             },
-            item("Melhorar alinhamento", "O campo de pesquisa está desalinhado em 1920x1080."),
+            item(
+                "Melhorar alinhamento",
+                "O campo de pesquisa está desalinhado em 1920x1080.",
+            ),
             item("", "Observação sem título."),
         ];
         let dest = tmp.0.join("relatorio_2026-12-14.md");
         generate(&items, &tmp.0, &dest, "2026-12-14").unwrap();
         let md = fs::read_to_string(&dest).unwrap();
-        println!("\n========= MARKDOWN GERADO =========\n{md}\n===================================");
+        println!(
+            "\n========= MARKDOWN GERADO =========\n{md}\n==================================="
+        );
         assert!(md.contains("## 1. Botão não responde"));
         assert!(md.contains("## 2. Melhorar alinhamento"));
         assert!(md.contains("## 3. Item 3"));
