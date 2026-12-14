@@ -1,3 +1,32 @@
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// GTK crossing events keep working when XWayland stops updating global
+/// cursor coordinates over a Wayland-native application. No Shell lock is
+/// acquired by GTK callbacks.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub struct PointerPresence(AtomicU8);
+
+#[cfg(target_os = "linux")]
+impl PointerPresence {
+    pub const WIDGET: u8 = 1;
+    pub const PANEL: u8 = 2;
+
+    pub fn update(&self, surface: u8, inside: bool) {
+        if inside {
+            self.0.fetch_or(surface, Ordering::Relaxed);
+        } else {
+            self.0.fetch_and(!surface, Ordering::Relaxed);
+        }
+    }
+
+    pub fn inside(&self) -> bool {
+        self.0.load(Ordering::Relaxed) != 0
+    }
+}
+
+#[cfg(any(not(target_os = "linux"), test))]
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
     pub x: f64,
@@ -6,6 +35,7 @@ pub struct Bounds {
     pub height: f64,
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 impl Bounds {
     fn right(self) -> f64 {
         self.x + self.width
@@ -23,6 +53,7 @@ impl Bounds {
     }
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 pub fn contains_menu_region(widget: Bounds, panel: Bounds, p: (f64, f64)) -> bool {
     if !p.0.is_finite() || !p.1.is_finite() {
         return false;
@@ -44,6 +75,26 @@ pub fn contains_menu_region(widget: Bounds, panel: Bounds, p: (f64, f64)) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn leaving_both_windows_clears_presence_without_global_cursor_updates() {
+        let pointer = PointerPresence::default();
+        assert!(!pointer.inside());
+        pointer.update(PointerPresence::WIDGET, true);
+        assert!(pointer.inside());
+        // Cross into the panel before the widget's leave event is delivered.
+        pointer.update(PointerPresence::PANEL, true);
+        pointer.update(PointerPresence::WIDGET, false);
+        assert!(pointer.inside());
+        pointer.update(PointerPresence::PANEL, false);
+        assert!(!pointer.inside());
+        // A late duplicate leave must not toggle presence back on.
+        pointer.update(PointerPresence::PANEL, false);
+        assert!(!pointer.inside());
+        pointer.update(PointerPresence::WIDGET, true);
+        assert!(pointer.inside());
+    }
 
     fn widget() -> Bounds {
         Bounds {

@@ -368,23 +368,34 @@ pub async fn pointer_in_menu(app: AppHandle, window: WebviewWindow) -> Result<bo
         {
             return Ok(false);
         }
-        let widget = get(&app, WIDGET)?;
-        let point = native(widget.cursor_position())?;
-        fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
-            let pos = native(w.outer_position())?;
-            let size = native(w.outer_size())?;
-            Ok(crate::hover::Bounds {
-                x: f64::from(pos.x),
-                y: f64::from(pos.y),
-                width: f64::from(size.width),
-                height: f64::from(size.height),
-            })
+        #[cfg(target_os = "linux")]
+        {
+            // Crossing events remain authoritative after leaving XWayland.
+            // The frontend's dismissal grace period allows crossing the gap.
+            Ok(app
+                .state::<std::sync::Arc<crate::hover::PointerPresence>>()
+                .inside())
         }
-        Ok(crate::hover::contains_menu_region(
-            window_bounds(&widget)?,
-            window_bounds(&window)?,
-            (point.x, point.y),
-        ))
+        #[cfg(not(target_os = "linux"))]
+        {
+            let widget = get(&app, WIDGET)?;
+            let point = native(widget.cursor_position())?;
+            fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
+                let pos = native(w.outer_position())?;
+                let size = native(w.outer_size())?;
+                Ok(crate::hover::Bounds {
+                    x: f64::from(pos.x),
+                    y: f64::from(pos.y),
+                    width: f64::from(size.width),
+                    height: f64::from(size.height),
+                })
+            }
+            Ok(crate::hover::contains_menu_region(
+                window_bounds(&widget)?,
+                window_bounds(&window)?,
+                (point.x, point.y),
+            ))
+        }
     })
     .await
 }

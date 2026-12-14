@@ -373,6 +373,32 @@ fn configure_floating_windows_gtk(app: &tauri::AppHandle) {
                 continue;
             }
         };
+        let pointer = app
+            .state::<std::sync::Arc<hover::PointerPresence>>()
+            .inner()
+            .clone();
+        let surface = if label == "widget" {
+            hover::PointerPresence::WIDGET
+        } else {
+            hover::PointerPresence::PANEL
+        };
+        let entered = pointer.clone();
+        gtk_win.connect_enter_notify_event(move |_, event| {
+            // Moving between the toplevel and its WebKit child is not an exit.
+            if event.detail() != gdk::NotifyType::Inferior {
+                entered.update(surface, true);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let left = pointer.clone();
+        gtk_win.connect_leave_notify_event(move |_, event| {
+            if event.detail() != gdk::NotifyType::Inferior {
+                left.update(surface, false);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        gtk_win.connect_unmap(move |_| pointer.update(surface, false));
+
         gtk_win.set_resizable(true);
         for child in gtk_win.children() {
             clear_min(&child);
@@ -426,6 +452,8 @@ fn main() {
             app.manage(CaptureControl::new(None));
             app.manage(ExportControl::default());
             app.manage(shell::Shell::default());
+            #[cfg(target_os = "linux")]
+            app.manage(std::sync::Arc::new(hover::PointerPresence::default()));
 
             // Prevent external close requests on main and widget windows.
             for label in ["main", "widget"] {

@@ -195,7 +195,8 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [view, notice, busy, error]);
 
-  // Poll only while a menu is visible. Native geometry includes the gap.
+  // Poll only while a menu is visible. The grace period allows crossing
+  // between the widget and panel, including the gap on Linux.
   useEffect(() => {
     if (view !== "menu" || busy) return;
     let alive = true;
