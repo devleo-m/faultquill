@@ -2,11 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import CaptureEditor, {
   clampPoint,
-  contains,
   imagePoint,
-  outsideSelection,
   rectBetween,
-  relativeMarks,
 } from "./CaptureEditor";
 import type { CapturePreview } from "./native";
 
@@ -54,33 +51,9 @@ describe("capture geometry", () => {
     ).toBeNull();
   });
 
-  it("retains coordinate origin after selecting a region", () => {
+  it("clamps marks to the full image", () => {
     const whole = { x: 0, y: 0, width: 1920, height: 1080 };
-    const viewport = { left: 0, top: 0, width: 960, height: 540 };
-    const p = imagePoint({ x: 700, y: 400 }, viewport, whole);
-    expect(p).toEqual({ x: 1400, y: 800 });
-    const crop = { x: 1200, y: 600, width: 600, height: 400 };
-    expect(contains(crop, p!)).toBe(true);
-    expect(relativeMarks(crop, [{ ...p!, width: 100, height: 50 }])).toEqual([
-      { x: 200, y: 200, width: 100, height: 50 },
-    ]);
-  });
-
-  it("clamps marks to crop without altering scale", () => {
-    const crop = { x: 100, y: 200, width: 300, height: 400 };
-    expect(clampPoint({ x: 0, y: 900 }, crop)).toEqual({ x: 100, y: 600 });
-    expect(contains(crop, { x: 99, y: 200 })).toBe(false);
-  });
-
-  it("shades exactly the area outside the crop", () => {
-    const whole = { x: 0, y: 0, width: 1920, height: 1080 };
-    const crop = { x: 100, y: 200, width: 400, height: 300 };
-    const area = outsideSelection(whole, crop).reduce(
-      (sum, r) => sum + r.width * r.height,
-      0,
-    );
-    expect(area).toBe(1920 * 1080 - 400 * 300);
-    expect(outsideSelection(whole, whole)).toEqual([]);
+    expect(clampPoint({ x: -20, y: 2000 }, whole)).toEqual({ x: 0, y: 1080 });
   });
 });
 
@@ -132,18 +105,95 @@ describe("CaptureEditor interactions", () => {
     expect(screen.getByRole("alert").textContent).toBe("Algo deu errado");
   });
 
-  it("Confirmar button is absent before a region is selected", () => {
+  function editor() {
+    const onConfirm = vi.fn();
     render(
       <CaptureEditor
         preview={preview}
         busy={false}
         error={null}
-        onConfirm={vi.fn()}
+        onConfirm={onConfirm}
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.queryByRole("button", { name: /confirmar/i })).toBeNull();
-    expect(screen.getByRole("button", { name: /cancelar/i })).toBeTruthy();
+    const surface = screen.getByLabelText("Imagem capturada");
+    surface.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 200, height: 200 }) as DOMRect;
+    surface.setPointerCapture = vi.fn();
+    surface.hasPointerCapture = () => true;
+    surface.releasePointerCapture = vi.fn();
+    return { surface, onConfirm };
+  }
+
+  function mark(surface: HTMLElement, from = 20, to = 80) {
+    fireEvent.pointerDown(surface, { button: 0, clientX: from, clientY: from });
+    fireEvent.pointerMove(surface, { clientX: to, clientY: to });
+    fireEvent.pointerUp(surface, { clientX: to, clientY: to });
+  }
+
+  it("opens ready to mark and can confirm the full screen without any selection", () => {
+    const { onConfirm } = editor();
+    expect(screen.getByText("Arraste para marcar em vermelho")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /nova seleção/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /confirmar/i }));
+    expect(onConfirm).toHaveBeenCalledWith(
+      { x: 0, y: 0, width: 100, height: 100 },
+      [],
+    );
+  });
+
+  it("the first drag draws red and saves a mark without cropping the image", () => {
+    const { surface, onConfirm } = editor();
+    mark(surface);
+    expect(
+      surface.querySelector('rect[stroke="var(--annotation)"]'),
+    ).toBeTruthy();
+    expect(surface.getAttribute("viewBox")).toBe("0 0 100 100");
+    fireEvent.click(screen.getByRole("button", { name: /confirmar/i }));
+    expect(onConfirm).toHaveBeenCalledWith(
+      { x: 0, y: 0, width: 100, height: 100 },
+      [{ x: 10, y: 10, width: 30, height: 30 }],
+    );
+  });
+
+  it("undo removes only the last mark and clearing keeps the full screen", () => {
+    const { surface, onConfirm } = editor();
+    mark(surface);
+    mark(surface, 100, 180);
+    fireEvent.click(screen.getByRole("button", { name: /desfazer/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirmar/i }));
+    expect(onConfirm).toHaveBeenLastCalledWith(
+      { x: 0, y: 0, width: 100, height: 100 },
+      [{ x: 10, y: 10, width: 30, height: 30 }],
+    );
+    fireEvent.click(screen.getByRole("button", { name: /limpar marcações/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirmar/i }));
+    expect(onConfirm).toHaveBeenLastCalledWith(
+      { x: 0, y: 0, width: 100, height: 100 },
+      [],
+    );
+    expect(surface.querySelector("rect")).toBeNull();
+    mark(surface);
+    expect(
+      surface.querySelector('rect[stroke="var(--annotation)"]'),
+    ).toBeTruthy();
+  });
+
+  it("cancelling a drag discards the unfinished mark and restores confirmation", () => {
+    const { surface, onConfirm } = editor();
+    fireEvent.pointerDown(surface, { button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(surface, { clientX: 80, clientY: 80 });
+    const confirm = screen.getByRole<HTMLButtonElement>("button", {
+      name: /confirmar/i,
+    });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.pointerCancel(surface);
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith(
+      { x: 0, y: 0, width: 100, height: 100 },
+      [],
+    );
   });
 
   it("viewBox stays fixed on the whole image regardless of state", () => {
