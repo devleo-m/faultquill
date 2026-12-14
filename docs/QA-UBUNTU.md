@@ -1,32 +1,46 @@
-# FQ-008 — Ubuntu acceptance and measurement
+# FaultQuill — Ubuntu QA
 
-Status: **not executed on the maintainer's workstation**. Record real evidence below; do not replace missing measurements with estimates. Use synthetic data, a dedicated output directory outside the source repository, and a release build. Back up real sessions and app-data before installing. No screenshots containing sensitive information should be committed.
+Status: **QA manual pendente pelo fundador**. Registrar evidências reais abaixo; não substituir medições ausentes por estimativas. Usar dados sintéticos, diretório de saída fora do repositório e build de release. Fazer backup de sessões e dados reais antes de instalar. Não commitar capturas com informações pessoais.
 
-## Environment
+## Ambiente
 
-Record Ubuntu release (`lsb_release -ds`), architecture (`uname -m`), desktop (`XDG_CURRENT_DESKTOP`), display server (`echo "$XDG_SESSION_TYPE"`), monitor count/resolution/scaling from Settings, Flameshot version (`flameshot --version`), Rust/Node/pnpm versions, package version and SHA-256, and free disk space. Record X11 and Wayland independently; if only one is available, mark the other untested. On Wayland, screenshot permission prompts, focus and compositor behavior are desktop-dependent.
+Registrar: versão Ubuntu (`lsb_release -ds`), arquitetura (`uname -m`), desktop (`XDG_CURRENT_DESKTOP`), servidor de display (`echo "$XDG_SESSION_TYPE"`), contagem/resolução/escala de monitores, versão Rust/Node/pnpm, versão e SHA-256 do pacote, espaço em disco. Registrar X11 e Wayland separadamente; se apenas um disponível, marcar o outro NOT TESTED. No Wayland, o comportamento de foco e permissão de captura depende do compositor.
 
-## Install and shortcut
+**Nota:** FaultQuill usa captura nativa Rust/XCap — Flameshot não é usado nem necessário.
 
-1. Run the mandatory gates and build the `.deb` as described in the implementation guide. Inspect `dpkg-deb --info` and `dpkg-deb --contents`; confirm the package and binary names. Install with `sudo apt install ./path/to/faultquill_VERSION_ARCH.deb` (use the actual artifact path). Flameshot and xdg-utils are declared runtime dependencies. Do not use sudo to launch the application.
-2. Open FaultQuill from the application menu. Start a synthetic session. Confirm the UI reports shortcut listener available. From a terminal, run `/usr/bin/faultquill --capture` (verify with `command -v faultquill`). A zero exit only indicates the fixed request was delivered to the local socket; it does not prove a capture was saved.
-3. On Ubuntu GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add. Name: FaultQuill Capture. Command: `/usr/bin/faultquill --capture`. Suggested keys: Ctrl+Alt+Shift+F (choose a free combination). The desktop owns the binding, so it is configurable without global keyboard hooks or a new dependency. In development use the absolute path to the built binary, not `pnpm tauri dev`. Keep the running FaultQuill instance open; a closed app is not launched by the shortcut. Remove the custom shortcut manually after uninstalling.
-4. Minimize FaultQuill and use the configured shortcut with another application focused. If it is not delivered or the overlay does not appear, use the existing Capture screenshot button, record the failure, and do not claim acceptance for that compositor. No forced X11 fallback, root access, or screenshot permission bypass. On a fresh login, start FaultQuill before using the shortcut.
+## Instalação
 
-## Manual checklist (record PASS/FAIL/NOT TESTED and evidence)
+1. Executar os gates obrigatórios e construir o `.deb`. Inspecionar com `dpkg-deb --info` e `dpkg-deb --contents`. Instalar com `sudo apt install ./FaultQuill_0.1.0_amd64.deb`. Não usar sudo para lançar o aplicativo.
+2. Abrir FaultQuill pelo menu de aplicativos. Confirmar botão flutuante na lateral direita. Sem janela adicional.
+3. Para abrir durante desenvolvimento: `pnpm tauri dev` (não usa build de release).
 
-- [ ] Installed application appears in desktop menu with correct icon and launches without elevated privileges.
-- [ ] Shortcut while minimized captures a browser page; no FaultQuill window appears in the evidence.
-- [ ] Shortcut captures an independent desktop application; selection, annotations and redaction remain baked into saved PNG.
-- [ ] Two monitor / scaled display capture (or explicitly record a one-monitor setup).
-- [ ] Escape cancellation and explicit Cancel capture; no unexpected draft, previous draft remains intact. Unknown Flameshot exit is not silently treated as success. Verify daemon overlay does not survive cancellation or record limitation.
-- [ ] Repeat shortcut quickly during capture, save, editing and finalization; no parallel captures or unintended mutations.
-- [ ] Shortcut without an active session does not create a session or evidence; use manual UI to start one. Shortcut when app is closed fails without creating a second GUI.
-- [ ] Capture multiple images, inspect them from the finding form, save and continue; focus returns to the application under test where compositor permits.
-- [ ] Restart with unsaved autosaved text and images, verify reload, then save. Simulate ordinary close with failed autosave in an isolated test workspace; verify it stays open.
-- [ ] Edit/delete, finalize, reopen session, verify REPORT.md and all relative links; preserve recovery artifacts. Report destination failure does not erase canonical data.
-- [ ] Verify two instances cannot write same workspace. Close and reopen, ensuring the shortcut works after stale socket cleanup.
-- [ ] Uninstall with `sudo apt remove fault-quill` (confirm package name with `dpkg-deb -f package.deb Package`). The user-selected QA output and app-data must remain. Reinstall the same package and verify the synthetic session reopens. Do not purge or delete user directories.
+## Checklist manual FQM-002-D (registrar PASS/FAIL/NOT TESTED e evidência)
+
+- [ ] Botão aparece na lateral direita, sem janela adicional; relativo ativo restaurado ao reabrir.
+- [ ] Abrir/fechar menu 10 vezes; botão permanece no lugar; não abre por hover; clique fora e Esc fecham.
+- [ ] Menu inativo: somente Iniciar relatório e Sair. Menu ativo: somente Print, Escrever, Finalizar — sem Descartar.
+- [ ] Escrever: digitar título com acentos, Enter no título submete; Enter no textarea insere quebra de linha; Cancelar não salva; Salvar mostra aviso de sucesso e retorna automaticamente em 2500 ms.
+- [ ] Print em aplicativo externo: tela inteira, seleção, retângulos, desfazer, confirmar; prévia inteira no formulário; Salvar e confirmar contagem. Widget não aparece no PNG salvo.
+- [ ] Print: cancelar com Esc e botão Cancelar; testar Alt+F4 no overlay; repetir 5 vezes. Nenhum overlay órfão ou widget invisível.
+- [ ] Formulário preenchido: clicar em outro aplicativo e voltar; conteúdo permanece. Blur não fecha formulário.
+- [ ] Finalizar com destino cancelado: relatório continua. Finalizar com destino novo: verificar Markdown e PNGs. ZIP não esperado (FQM-003).
+- [ ] Testar resolução/escala do ambiente do fundador. Marcar NOT TESTED se indisponível. Verificar sem clipping de mensagem longa, botões, foco, bordas e contador.
+- [ ] Fechar e reabrir com relatório ativo: contagem reaparece.
+- [ ] Erro de inicialização (simular com ambiente de teste): aviso visível, Tentar novamente funcional, Iniciar relatório não disponível até recuperar.
+- [ ] Notificação de erro: não se oculta automaticamente; botão Dispensar visível; texto não cortado.
+
+## Resultado (completar na máquina do fundador)
+
+| Verificação | Resultado real | Evidência / notas |
+| --- | --- | --- |
+| Ubuntu, display server, monitores | NOT TESTED | |
+| Instalação/desinstalação .deb | NOT TESTED | |
+| Fluxo completo FQM-002-D | NOT TESTED | |
+| Captura nativa (XCap) em aplicativo externo | NOT TESTED | |
+| Overlay sem Flameshot | NOT TESTED | |
+| Ancoragem X11/XWayland | NOT TESTED | |
+| Ancoragem Wayland puro | NOT TESTED | |
+| Aceitação FQM-002-D | PENDENTE | QA manual obrigatório antes de avançar |
 
 ## Measurements
 

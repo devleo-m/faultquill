@@ -5,6 +5,7 @@ fn main() {
             "start_report",
             "cancel_report",
             "capture_screenshot",
+            "get_capture_preview",
             "finish_capture",
             "discard_capture",
             "add_item",
