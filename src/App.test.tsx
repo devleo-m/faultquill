@@ -446,6 +446,54 @@ describe("active menu actions", () => {
     await idle(false, true);
   });
 
+  it("closes the menu after the pointer leaves the widget, gap and panel", async () => {
+    await initial();
+    await open(false);
+    vi.mocked(native.pointerInMenu).mockResolvedValue(false);
+    await waitFor(() => {
+      expect(native.hidePanel).toHaveBeenCalledTimes(1);
+      expect(
+        screen.queryByRole("button", { name: "Iniciar relatório" }),
+      ).toBeNull();
+    });
+    await idle(false, false);
+    expect(native.startReport).not.toHaveBeenCalled();
+  });
+
+  it("keeps the menu open while crossing the gap into the panel", async () => {
+    await initial();
+    await open(false);
+    // Native hit testing includes the corridor between the two windows.
+    vi.mocked(native.pointerInMenu).mockResolvedValue(true);
+    await waitFor(() =>
+      expect(vi.mocked(native.pointerInMenu).mock.calls.length).toBeGreaterThan(
+        6,
+      ),
+    );
+    expect(native.hidePanel).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Iniciar relatório" }),
+    ).toBeTruthy();
+  });
+
+  it("cancels pending hover dismissal when the pointer returns", async () => {
+    await initial();
+    await open(false);
+    vi.mocked(native.pointerInMenu)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    await waitFor(() =>
+      expect(vi.mocked(native.pointerInMenu).mock.calls.length).toBeGreaterThan(
+        8,
+      ),
+    );
+    expect(native.hidePanel).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Iniciar relatório" }),
+    ).toBeTruthy();
+  });
+
   it("hover tracking pointerInMenu error is recoverable — menu stays open", async () => {
     vi.mocked(native.pointerInMenu).mockRejectedValue(new Error("IPC error"));
     await initial();

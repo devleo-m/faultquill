@@ -85,7 +85,6 @@ impl CaptureEpoch {
 #[derive(Default)]
 struct Inner {
     status: Snapshot,
-    started: bool,
     capture: CaptureEpoch,
     exiting: bool,
     panel: Option<PanelKind>,
@@ -93,7 +92,7 @@ struct Inner {
 
 impl Inner {
     fn may_restore_widget(&self) -> bool {
-        self.started && !self.capture.busy() && !self.exiting
+        !self.capture.busy() && !self.exiting
     }
 }
 
@@ -151,7 +150,10 @@ struct WidgetGeometry {
 // GTK callbacks must never acquire Shell or wait for a Shell worker.
 fn geometry_widget(app: &AppHandle) -> Result<WidgetGeometry> {
     let widget = get(app, WIDGET)?;
-    let monitor = native(widget.primary_monitor())?
+    let monitor = widget
+        .primary_monitor()
+        .ok()
+        .flatten()
         .or_else(|| widget.current_monitor().ok().flatten())
         .ok_or("Monitor indisponível")?;
     let origin = monitor.position();
@@ -214,7 +216,10 @@ fn recover_widget_visibility(widget: &WebviewWindow) -> Result<()> {
     match native(widget.is_visible()) {
         Ok(true) => {}
         Ok(false) => record_failure(&mut errors, "show", native(widget.show())),
-        Err(e) => errors.push(e),
+        Err(e) => {
+            errors.push(format!("is_visible: {e}"));
+            record_failure(&mut errors, "show", native(widget.show()));
+        }
     }
     match native(widget.is_always_on_top()) {
         Ok(true) => {}
@@ -291,14 +296,8 @@ pub async fn publish_widget(app: AppHandle, window: WebviewWindow, status: Statu
             busy: status.busy,
             menu_open: status.menu_open,
         };
-        if !s.started && !s.capture.busy() && !s.exiting {
-            geometry_widget(&app)?;
-            let widget = get(&app, WIDGET)?;
-            native(widget.set_always_on_top(true))?;
-            native(widget.set_visible_on_all_workspaces(true))?;
-            native(widget.show())?;
-            s.started = true;
-        }
+        // State publication must never be conditional on window geometry.
+        // The native reconciler owns startup and retries even before React is ready.
         native(app.emit_to(WIDGET, "fq:widget-state", s.status.clone()))
     })
     .await
@@ -369,23 +368,34 @@ pub async fn pointer_in_menu(app: AppHandle, window: WebviewWindow) -> Result<bo
         {
             return Ok(false);
         }
-        let widget = get(&app, WIDGET)?;
-        let point = native(widget.cursor_position())?;
-        fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
-            let pos = native(w.outer_position())?;
-            let size = native(w.outer_size())?;
-            Ok(crate::hover::Bounds {
-                x: f64::from(pos.x),
-                y: f64::from(pos.y),
-                width: f64::from(size.width),
-                height: f64::from(size.height),
-            })
+        #[cfg(target_os = "linux")]
+        {
+            // Crossing events remain authoritative after leaving XWayland.
+            // The frontend's dismissal grace period allows crossing the gap.
+            Ok(app
+                .state::<std::sync::Arc<crate::hover::PointerPresence>>()
+                .inside())
         }
-        Ok(crate::hover::contains_menu_region(
-            window_bounds(&widget)?,
-            window_bounds(&window)?,
-            (point.x, point.y),
-        ))
+        #[cfg(not(target_os = "linux"))]
+        {
+            let widget = get(&app, WIDGET)?;
+            let point = native(widget.cursor_position())?;
+            fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
+                let pos = native(w.outer_position())?;
+                let size = native(w.outer_size())?;
+                Ok(crate::hover::Bounds {
+                    x: f64::from(pos.x),
+                    y: f64::from(pos.y),
+                    width: f64::from(size.width),
+                    height: f64::from(size.height),
+                })
+            }
+            Ok(crate::hover::contains_menu_region(
+                window_bounds(&widget)?,
+                window_bounds(&window)?,
+                (point.x, point.y),
+            ))
+        }
     })
     .await
 }
@@ -550,10 +560,9 @@ mod tests {
 
     #[test]
     fn restoration_is_blocked_during_capture_and_exit() {
-        let mut shell = Inner {
-            started: true,
-            ..Inner::default()
-        };
+        let mut shell = Inner::default();
+        // Startup does not depend on a successful frontend publication.
+        assert!(!shell.status.ready);
         assert!(shell.may_restore_widget());
         let token = shell.capture.begin().unwrap();
         assert!(!shell.may_restore_widget());

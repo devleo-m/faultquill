@@ -58,6 +58,6 @@ export const showPanel = (
   focus = kind === "form",
 ): Promise<void> => invoke("show_panel", { kind, focus });
 export const hidePanel = (): Promise<void> => invoke("hide_panel");
-// Returns true when the pointer is within the widget, panel, or the gap between them.
+// Native hover presence for the widget/panel. The caller allows a short gap crossing.
 export const pointerInMenu = (): Promise<boolean> => invoke("pointer_in_menu");
 export const quitShell = (): Promise<void> => invoke("quit_shell");

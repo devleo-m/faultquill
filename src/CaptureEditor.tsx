@@ -41,44 +41,11 @@ export function rectBetween(a: Point, b: Point): Rect {
   };
 }
 
-export function contains(rect: Rect, point: Point): boolean {
-  return (
-    point.x >= rect.x &&
-    point.y >= rect.y &&
-    point.x <= rect.x + rect.width &&
-    point.y <= rect.y + rect.height
-  );
-}
-
 export function clampPoint(point: Point, rect: Rect): Point {
   return {
     x: Math.max(rect.x, Math.min(rect.x + rect.width, point.x)),
     y: Math.max(rect.y, Math.min(rect.y + rect.height, point.y)),
   };
-}
-
-export function relativeMarks(crop: Rect, marks: Rect[]): Rect[] {
-  return marks.map((mark) => ({
-    ...mark,
-    x: mark.x - crop.x,
-    y: mark.y - crop.y,
-  }));
-}
-
-export function outsideSelection(whole: Rect, selection: Rect): Rect[] {
-  const right = selection.x + selection.width;
-  const bottom = selection.y + selection.height;
-  return [
-    { x: 0, y: 0, width: whole.width, height: selection.y },
-    { x: 0, y: bottom, width: whole.width, height: whole.height - bottom },
-    { x: 0, y: selection.y, width: selection.x, height: selection.height },
-    {
-      x: right,
-      y: selection.y,
-      width: whole.width - right,
-      height: selection.height,
-    },
-  ].filter((r) => r.width > 0 && r.height > 0);
 }
 
 type Props = {
@@ -116,12 +83,9 @@ export default function CaptureEditor({
   onCancel,
 }: Props) {
   const whole = { x: 0, y: 0, width: preview.width, height: preview.height };
-  const [crop, setCrop] = useState<Rect | null>(null);
   const [marks, setMarks] = useState<Rect[]>([]);
   const [drag, setDrag] = useState<Rect | null>(null);
   const origin = useRef<{ pointerId: number; point: Point } | null>(null);
-  const selected = crop ?? drag;
-  const shade = selected ? outsideSelection(whole, selected) : [];
 
   useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -147,11 +111,11 @@ export default function CaptureEditor({
       busy ||
       event.button !== 0 ||
       origin.current ||
-      (crop && marks.length >= MAX_MARKS)
+      marks.length >= MAX_MARKS
     )
       return;
     const p = point(event);
-    if (!p || (crop && !contains(crop, p))) return;
+    if (!p) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     origin.current = { pointerId: event.pointerId, point: p };
@@ -162,7 +126,7 @@ export default function CaptureEditor({
     const first = origin.current;
     if (busy || !first || first.pointerId !== event.pointerId) return;
     const p = point(event);
-    if (p) setDrag(rectBetween(first.point, clampPoint(p, crop ?? whole)));
+    if (p) setDrag(rectBetween(first.point, clampPoint(p, whole)));
   }
 
   function end(event: PointerEvent<SVGSVGElement>) {
@@ -174,13 +138,11 @@ export default function CaptureEditor({
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
     if (!p || busy) return;
-    const rect = rectBetween(first.point, clampPoint(p, crop ?? whole));
+    const rect = rectBetween(first.point, clampPoint(p, whole));
     if (rect.width < 2 || rect.height < 2) return;
-    if (!crop) setCrop(rect);
-    else
-      setMarks((previous) =>
-        previous.length < MAX_MARKS ? [...previous, rect] : previous,
-      );
+    setMarks((previous) =>
+      previous.length < MAX_MARKS ? [...previous, rect] : previous,
+    );
   }
 
   function abortDrag(event: PointerEvent<SVGSVGElement>) {
@@ -190,16 +152,15 @@ export default function CaptureEditor({
     }
   }
 
-  function resetSelection() {
+  function clearMarks() {
     if (busy || origin.current) return;
-    setCrop(null);
     setMarks([]);
     setDrag(null);
   }
 
   function confirm() {
-    if (!crop || busy || origin.current) return;
-    onConfirm(crop, relativeMarks(crop, marks));
+    if (busy || origin.current) return;
+    onConfirm(whole, marks);
   }
 
   return (
@@ -223,63 +184,38 @@ export default function CaptureEditor({
           height={whole.height}
           pointerEvents="none"
         />
-        {shade.map((rect, i) => (
-          <rect
-            key={i}
-            {...rect}
-            fill="#000"
-            opacity="0.55"
-            pointerEvents="none"
-          />
-        ))}
-        {selected && (
-          <rect
-            {...selected}
-            fill="none"
-            stroke="var(--accent)"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-            pointerEvents="none"
-          />
-        )}
         {marks.map((rect, i) => (
           <RedRect key={i} rect={rect} />
         ))}
-        {crop && drag && <RedRect rect={drag} />}
+        {drag && <RedRect rect={drag} />}
       </svg>
       <div className="capture-toolbar">
-        <span>{crop ? "Marque a região" : "Selecione a região"}</span>
-        {crop && (
-          <>
-            <button
-              type="button"
-              disabled={busy || !marks.length || !!drag}
-              onClick={() => setMarks((previous) => previous.slice(0, -1))}
-            >
-              <Icon name="undo" /> Desfazer
-            </button>
-            <button
-              type="button"
-              disabled={busy || !!drag}
-              onClick={resetSelection}
-            >
-              <Icon name="selection" /> Nova seleção
-            </button>
-          </>
-        )}
+        <span>Arraste para marcar em vermelho</span>
+        <button
+          type="button"
+          disabled={busy || !marks.length || !!drag}
+          onClick={() => setMarks((previous) => previous.slice(0, -1))}
+        >
+          <Icon name="undo" /> Desfazer
+        </button>
+        <button
+          type="button"
+          disabled={busy || !marks.length || !!drag}
+          onClick={clearMarks}
+        >
+          <Icon name="selection" /> Limpar marcações
+        </button>
         <button type="button" disabled={busy} onClick={onCancel}>
           <Icon name="close" /> Cancelar
         </button>
-        {crop && (
-          <button
-            type="button"
-            className="capture-confirm"
-            disabled={busy || !!drag}
-            onClick={confirm}
-          >
-            <Icon name="check" /> Confirmar
-          </button>
-        )}
+        <button
+          type="button"
+          className="capture-confirm"
+          disabled={busy || !!drag}
+          onClick={confirm}
+        >
+          <Icon name="check" /> Confirmar
+        </button>
       </div>
       {error && (
         <p className="error-msg capture-error" role="alert">

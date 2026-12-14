@@ -39,7 +39,7 @@ Fonte system-ui, sem downloads. Texto principal 13 px; auxiliar 12 px; títulos 
 
 1. Abrir: somente botão flutuante, lateral direita, margem de 16 px, centro vertical. Restaurar relatório ativo automaticamente.
 2. Clique: menu compacto à esquerda, sem mover o botão. Sem relatório: Iniciar relatório/Sair. Com relatório: Print/Escrever/Finalizar. Fechar por clique fora ou Esc.
-3. Print: ocultar widget; capturar o monitor; mostrar a imagem congelada ocupando toda a tela com escala correta. Escurecer somente fora da seleção; marcar em vermelho sem zoom automático; toolbar sobreposta. Rust grava apenas o recorte e as marcações.
+3. Print: ocultar widget; capturar o monitor; mostrar a imagem congelada ocupando toda a tela com escala correta. Abrir direto na marcação vermelha, sem seleção de recorte nem zoom automático; toolbar sobreposta com desfazer e limpar marcações. Confirmar salva a tela inteira, com ou sem marcações.
 4. Formulário: título, texto e prévia quando existir; Salvar/Cancelar. Retornar ao widget.
 5. Finalizar: diálogo nativo para nome/destino; ZIP contendo Markdown e PNGs; mensagem discreta de sucesso.
 

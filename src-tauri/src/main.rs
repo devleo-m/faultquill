@@ -345,6 +345,75 @@ async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Com
     .map_err(|_| "Falha na tarefa de exportação; confira o destino e o rascunho")?
 }
 
+/// Clear WebKit's minimum requests before configuring floating windows.
+/// The panel must remain programmatically resizable: GTK otherwise pins it to
+/// its initial 324×460 allocation even when a compact menu is requested.
+#[cfg(target_os = "linux")]
+fn configure_floating_windows_gtk(app: &tauri::AppHandle) {
+    use gtk::glib::object::Cast;
+    use gtk::prelude::{ContainerExt, GtkWindowExt, WidgetExt};
+
+    fn clear_min(w: &gtk::Widget) {
+        w.set_size_request(1, 1);
+        if let Ok(container) = w.clone().downcast::<gtk::Container>() {
+            for child in container.children() {
+                clear_min(&child);
+            }
+        }
+    }
+
+    for (label, width, height) in [("widget", 48, 48), ("main", 324, 460)] {
+        let Some(win) = app.get_webview_window(label) else {
+            continue;
+        };
+        let gtk_win = match win.gtk_window() {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("FaultQuill: gtk_window {label}: {e}");
+                continue;
+            }
+        };
+        let pointer = app
+            .state::<std::sync::Arc<hover::PointerPresence>>()
+            .inner()
+            .clone();
+        let surface = if label == "widget" {
+            hover::PointerPresence::WIDGET
+        } else {
+            hover::PointerPresence::PANEL
+        };
+        let entered = pointer.clone();
+        gtk_win.connect_enter_notify_event(move |_, event| {
+            // Moving between the toplevel and its WebKit child is not an exit.
+            if event.detail() != gdk::NotifyType::Inferior {
+                entered.update(surface, true);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        let left = pointer.clone();
+        gtk_win.connect_leave_notify_event(move |_, event| {
+            if event.detail() != gdk::NotifyType::Inferior {
+                left.update(surface, false);
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        gtk_win.connect_unmap(move |_| pointer.update(surface, false));
+
+        gtk_win.set_resizable(true);
+        for child in gtk_win.children() {
+            clear_min(&child);
+        }
+        gtk_win.resize(width, height);
+
+        if label == "widget" {
+            // Float above Wayland-native windows on GNOME. Only the widget has
+            // a fixed size; the panel changes size for menus, forms and notices.
+            gtk_win.set_type_hint(gdk::WindowTypeHint::Dock);
+            gtk_win.set_resizable(false);
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 fn configure_window_backend() {
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
@@ -383,6 +452,8 @@ fn main() {
             app.manage(CaptureControl::new(None));
             app.manage(ExportControl::default());
             app.manage(shell::Shell::default());
+            #[cfg(target_os = "linux")]
+            app.manage(std::sync::Arc::new(hover::PointerPresence::default()));
 
             // Prevent external close requests on main and widget windows.
             for label in ["main", "widget"] {
@@ -394,6 +465,9 @@ fn main() {
                     });
                 }
             }
+
+            #[cfg(target_os = "linux")]
+            configure_floating_windows_gtk(app.handle());
 
             shell::start_reconciler(app.handle().clone());
 

@@ -34,13 +34,13 @@ Botão flutuante
   → Iniciar relatório
   → [Print | Escrever | Finalizar]
        ↓                  ↓               ↓
-  Captura Flameshot   Formulário     Salvar Markdown
+  Tela inteira + marcação   Formulário     Salvar Markdown
   Título + Texto      Título + Texto  + evidências
 ```
 
 1. **Abrir** — aparece somente o botão flutuante (sem janela principal).
 2. **Iniciar relatório** — um clique, sem configuração.
-3. **Print** — Flameshot abre para selecionar e marcar a região; depois preencha título e texto.
+3. **Print** — captura o monitor principal inteiro e abre direto na marcação vermelha; confirme a imagem e depois preencha título e texto.
 4. **Escrever** — apenas título e texto, sem imagem.
 5. **Finalizar** — escolha o nome e o destino do arquivo `.md`. As imagens vão para uma pasta `_evidencias` ao lado do relatório.
 

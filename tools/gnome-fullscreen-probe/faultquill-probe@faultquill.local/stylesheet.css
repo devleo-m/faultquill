@@ -1,0 +1,18 @@
+.fq-probe-button {
+    background-color: #24222b;
+    border: 2px solid #4ade80;
+    border-radius: 12px;
+    padding: 0;
+    color: #f5f3fa;
+    font-size: 14px;
+    font-weight: bold;
+}
+.fq-probe-button:hover { background-color: #35313f; }
+.fq-probe-menu {
+    background-color: #24222b;
+    border: 1px solid #514b5c;
+    border-radius: 12px;
+    padding: 8px;
+    color: #f5f3fa;
+    font-size: 13px;
+}
