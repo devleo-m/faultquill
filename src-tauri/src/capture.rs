@@ -9,10 +9,6 @@ use std::{
 pub const MAX_PNG: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_PIXELS: u64 = 40_000_000;
 
-pub trait CaptureProvider {
-    fn capture(&self) -> Result<Option<Vec<u8>>, String>;
-}
-
 pub struct Flameshot<'a> {
     pub cancel: &'a AtomicBool,
 }
@@ -94,8 +90,8 @@ fn capture_command(
     }
 }
 
-impl CaptureProvider for Flameshot<'_> {
-    fn capture(&self) -> Result<Option<Vec<u8>>, String> {
+impl Flameshot<'_> {
+    pub fn capture_raw(&self) -> Result<Option<Vec<u8>>, String> {
         let mut command = Command::new("flameshot");
         command.args(["gui", "--raw"]);
         capture_command(command, self.cancel, Duration::from_secs(300))
