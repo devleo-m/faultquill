@@ -33,6 +33,7 @@ pub struct ReportState {
 
 pub struct Store {
     draft_dir: PathBuf,
+    _instance_lock: File,
 }
 
 fn fail(ctx: &str) -> impl FnOnce(std::io::Error) -> String + '_ {
@@ -60,9 +61,25 @@ pub fn now_unix() -> Result<u64> {
 
 impl Store {
     pub fn open(data_dir: &Path) -> Result<Self> {
+        private_dir(data_dir)?;
+        let instance_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(data_dir.join(".faultquill.lock"))
+            .map_err(fail("Cannot open instance lock"))?;
+        instance_lock.try_lock().map_err(|e| {
+            format!("FaultQuill já está aberto ou não foi possível bloquear os dados: {e}")
+        })?;
         let draft_dir = data_dir.join("draft");
         private_dir(&draft_dir)?;
-        let store = Self { draft_dir };
+        let store = Self {
+            draft_dir,
+            _instance_lock: instance_lock,
+        };
         store.cleanup_tmp();
         Ok(store)
     }
@@ -162,16 +179,25 @@ impl Store {
             crate::capture::validate_png(&bytes)?;
             let name = format!("img-{:04}.png", draft.items.len() + 1);
             let path = self.draft_dir.join(&name);
+            let tmp_path = self.draft_dir.join(format!(".tmp-{}", new_id()));
             let mut f = OpenOptions::new()
                 .write(true)
-                .create(true)
-                .truncate(true)
+                .create_new(true)
                 .mode(0o600)
-                .open(&path)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&tmp_path)
                 .map_err(fail("Cannot save evidence image"))?;
-            f.write_all(&bytes)
-                .map_err(fail("Cannot write evidence image"))?;
-            f.sync_all().map_err(fail("Cannot sync evidence image"))?;
+            let write_result = (|| -> std::io::Result<()> {
+                f.write_all(&bytes)?;
+                f.sync_all()?;
+                drop(f);
+                fs::rename(&tmp_path, &path)?;
+                Ok(())
+            })();
+            if let Err(e) = write_result {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(fail("Cannot save evidence image")(e));
+            }
             Some(name)
         } else {
             None
@@ -184,9 +210,14 @@ impl Store {
         draft.items.push(DraftItem {
             title,
             text,
-            image_file,
+            image_file: image_file.clone(),
         });
-        self.write_draft(&draft)?;
+        if let Err(e) = self.write_draft(&draft) {
+            if let Some(ref name) = image_file {
+                let _ = fs::remove_file(self.draft_dir.join(name));
+            }
+            return Err(e);
+        }
         self.get_state()
     }
 
@@ -217,6 +248,47 @@ impl Store {
             None => return Ok(None),
         };
         Ok(Some((draft.items, self.draft_dir.clone())))
+    }
+
+    /// Call only after a durable, verified ZIP has been published.
+    /// Caller holds the same Store mutex used to read the snapshot and export.
+    pub fn complete_export(&self) -> Result<()> {
+        let draft = self.read_draft()?.ok_or("Nenhum relatório ativo")?;
+        let marker = self.draft_dir.join(format!(".completed-{}.json", new_id()));
+        // Commit point: the active manifest disappears atomically on the same filesystem.
+        fs::rename(self.draft_path(), &marker).map_err(fail(
+            "ZIP criado, mas não foi possível encerrar o relatório; rascunho mantido",
+        ))?;
+        // Never report ordinary export failure after the commit point; ZIP is already durable.
+        // If this sync fails, retain marker and all images, do not perform cleanup.
+        if let Err(e) = File::open(&self.draft_dir).and_then(|dir| dir.sync_all()) {
+            eprintln!(
+                "FaultQuill: ZIP salvo; dados locais retidos por falha de sincronização: {e}"
+            );
+            return Ok(());
+        }
+        let mut cleanup_ok = true;
+        for (i, item) in draft.items.iter().enumerate() {
+            if let Some(name) = &item.image_file {
+                // Never remove arbitrary paths even if metadata was modified.
+                if name != &format!("img-{:04}.png", i + 1) {
+                    cleanup_ok = false;
+                    continue;
+                }
+                if let Err(e) = fs::remove_file(self.draft_dir.join(name)) {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        cleanup_ok = false;
+                        eprintln!("FaultQuill: ZIP salvo; evidência local não removida: {e}");
+                    }
+                }
+            }
+        }
+        if cleanup_ok {
+            if let Err(e) = fs::remove_file(&marker) {
+                eprintln!("FaultQuill: ZIP salvo; manifesto de conclusão retido: {e}");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -350,5 +422,55 @@ mod tests {
         let tmp = Tmp::new("notake");
         let s = tmp.store();
         assert!(s.take_draft().unwrap().is_none());
+    }
+
+    #[test]
+    fn exclusive_instance_lock() {
+        let tmp = Tmp::new("instance-lock");
+        let first = tmp.store();
+        assert!(Store::open(&tmp.0).is_err());
+        drop(first);
+        assert!(Store::open(&tmp.0).is_ok());
+    }
+
+    #[test]
+    fn zip_completion_preserves_legacy_recovery_and_allows_new_report() {
+        let tmp = Tmp::new("zip-complete");
+        let s = tmp.store();
+        let legacy = tmp.0.join("draft/.recovery-existing");
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("old.txt"), b"keep").unwrap();
+        s.start_report().unwrap();
+        s.add_item("x".into(), "y".into(), Some(crate::capture::test_png()))
+            .unwrap();
+        let (items, dir) = s.take_draft().unwrap().unwrap();
+        let dest = tmp.0.join("complete.zip");
+        crate::report::generate(&items, &dir, &dest, "2026-12-14").unwrap();
+        s.complete_export().unwrap();
+        assert!(!s.get_state().unwrap().active);
+        assert!(dest.exists());
+        assert!(!dir.join("img-0001.png").exists());
+        assert_eq!(fs::read(legacy.join("old.txt")).unwrap(), b"keep");
+        s.start_report().unwrap();
+        assert_eq!(s.get_state().unwrap().item_count, 0);
+    }
+
+    #[test]
+    fn failed_zip_does_not_retire_draft() {
+        let tmp = Tmp::new("zip-fail");
+        let s = tmp.store();
+        s.start_report().unwrap();
+        s.add_item("x".into(), "y".into(), Some(crate::capture::test_png()))
+            .unwrap();
+        let dest = tmp.0.join("existing.zip");
+        fs::write(&dest, b"old").unwrap();
+        let (items, dir) = s.take_draft().unwrap().unwrap();
+        assert!(crate::report::generate(&items, &dir, &dest, "2026-12-14").is_err());
+        drop(s);
+        let s = tmp.store();
+        assert!(s.get_state().unwrap().active);
+        assert_eq!(s.get_state().unwrap().item_count, 1);
+        assert!(dir.join("img-0001.png").exists());
+        assert_eq!(fs::read(dest).unwrap(), b"old");
     }
 }

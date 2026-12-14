@@ -17,3 +17,4 @@ png = "0.17.16"
 libc = "0.2"
 base64 = "0.22"
 xcap = "=0.9.10"
+zip = { version = "=9.9.0", default-features = false }
