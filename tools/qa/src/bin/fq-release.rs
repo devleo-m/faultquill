@@ -149,7 +149,20 @@ fn verify_deb(deb: &Path, version: Option<&str>) -> Result<()> {
         )?;
     }
     let deps = deb_field(deb, "Depends")?;
-    for dep in ["flameshot", "xdg-utils"] {
+    require(
+        !has_dep(&deps, "flameshot"),
+        "obsolete capture application dependency",
+    )?;
+    for dep in [
+        "xdg-utils",
+        "libpipewire-0.3-0t64",
+        "libxcb1",
+        "libxcb-randr0",
+        "libdbus-1-3",
+        "libwayland-client0",
+        "libegl1",
+        "libgbm1",
+    ] {
         require(has_dep(&deps, dep), &format!("missing dependency {dep}"))?;
     }
     let tmp = Temp::new()?;
@@ -507,7 +520,7 @@ mod tests {
         for v in ["v0.1.0", "01.1.0", "0.1", "0.1.0-beta", "a.1.0"] {
             assert!(!stable_version(v));
         }
-        assert!(has_dep("flameshot, xdg-utils (>= 1)", "xdg-utils"));
+        assert!(has_dep("libxcb1, xdg-utils (>= 1)", "xdg-utils"));
         assert!(!has_dep("fake-xdg-utils, xdg-utils-extra", "xdg-utils"));
     }
     #[test]
@@ -564,7 +577,7 @@ mod tests {
         ] {
             fs::create_dir_all(p.join(dir)).unwrap();
         }
-        fs::write(p.join("DEBIAN/control"),"Package: fault-quill\nVersion: 0.1.0\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDepends: flameshot, xdg-utils\nDescription: release fixture\n").unwrap();
+        fs::write(p.join("DEBIAN/control"),"Package: fault-quill\nVersion: 0.1.0\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDepends: xdg-utils, libpipewire-0.3-0t64, libxcb1, libxcb-randr0, libdbus-1-3, libwayland-client0, libegl1, libgbm1\nDescription: release fixture\n").unwrap();
         let binary = p.join("usr/bin/faultquill");
         fs::write(&binary, "fixture").unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();

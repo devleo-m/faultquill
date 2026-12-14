@@ -3,43 +3,17 @@ mod report;
 mod store;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use std::sync::{
-    atomic::AtomicBool,
-    Arc, Mutex,
-};
+use std::sync::Mutex;
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 type CommandResult<T> = Result<T, String>;
 type ManagedStore = Mutex<store::Store>;
 
-struct CaptureControl(Mutex<Option<Arc<AtomicBool>>>);
-impl Default for CaptureControl {
-    fn default() -> Self {
-        Self(Mutex::new(None))
-    }
-}
-impl CaptureControl {
-    fn begin(&self) -> CommandResult<Arc<AtomicBool>> {
-        let mut guard = self.0.lock().map_err(|_| "Capture lock unavailable")?;
-        if guard.is_some() {
-            return Err("A capture is already running".into());
-        }
-        let flag = Arc::new(AtomicBool::new(false));
-        *guard = Some(Arc::clone(&flag));
-        Ok(flag)
-    }
-    fn finish(&self) {
-        if let Ok(mut guard) = self.0.lock() {
-            *guard = None;
-        }
-    }
-}
+type CaptureControl = Mutex<Option<capture::Frame>>;
 
 #[tauri::command]
-async fn get_report_state(
-    state: State<'_, ManagedStore>,
-) -> CommandResult<store::ReportState> {
+async fn get_report_state(state: State<'_, ManagedStore>) -> CommandResult<store::ReportState> {
     let s = state.lock().map_err(|_| "Store lock failed")?;
     s.get_state()
 }
@@ -56,33 +30,75 @@ async fn cancel_report(state: State<'_, ManagedStore>) -> CommandResult<()> {
     s.cancel_report()
 }
 
+// Replace old capture_screenshot function with these three commands.
 #[tauri::command]
 async fn capture_screenshot(
+    app: tauri::AppHandle,
     window: tauri::WebviewWindow,
-    control: State<'_, CaptureControl>,
-) -> CommandResult<Option<String>> {
-    let cancel = control.begin()?;
-
-    let hide_result = window.hide();
-    if hide_result.is_err() {
-        let _ = window.minimize();
-    }
-    // Allow compositor to remove the widget from the frame before Flameshot renders.
-    std::thread::sleep(std::time::Duration::from_millis(350));
-
-    let result = capture::Flameshot { cancel: &cancel }.capture_raw();
-
-    let _ = window.show();
-    let _ = window.set_focus();
-    control.finish();
-
-    match result? {
-        None => Ok(None),
-        Some(bytes) => {
-            capture::validate_png(&bytes)?;
-            Ok(Some(B64.encode(&bytes)))
+) -> CommandResult<capture::Preview> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<CaptureControl>();
+        let mut slot = control
+            .try_lock()
+            .map_err(|_| "Uma captura já está em andamento")?;
+        if slot.is_some() {
+            return Err("Finalize ou cancele a captura anterior".into());
         }
-    }
+        {
+            let state = app.state::<ManagedStore>();
+            let store = state.lock().map_err(|_| "Store lock failed")?;
+            if !store.get_state()?.active {
+                return Err("Inicie um relatório antes de capturar".into());
+            }
+        }
+        window
+            .hide()
+            .map_err(|_| "Não foi possível ocultar o widget")?;
+        // Restore even on a capture failure. No other application is stopped.
+        struct Restore<'a>(&'a tauri::WebviewWindow);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.show();
+                let _ = self.0.set_focus();
+            }
+        }
+        let restore = Restore(&window);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        let frame = capture::Frame::capture_primary()?;
+        let preview = frame.preview()?;
+        *slot = Some(frame);
+        drop(restore);
+        Ok(preview)
+    })
+    .await
+    .map_err(|_| "Captura interrompida; reinicie o FaultQuill se necessário".to_string())?
+}
+
+#[tauri::command]
+async fn finish_capture(
+    app: tauri::AppHandle,
+    crop: capture::Rect,
+    marks: Vec<capture::Rect>,
+) -> CommandResult<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let control = app.state::<CaptureControl>();
+        let mut slot = control.try_lock().map_err(|_| "Captura ocupada")?;
+        let frame = slot.as_ref().ok_or("Nenhuma captura em andamento")?;
+        let bytes = frame.finish(crop, &marks)?;
+        *slot = None;
+        Ok(B64.encode(bytes))
+    })
+    .await
+    .map_err(|_| "Falha ao finalizar a captura".to_string())?
+}
+
+#[tauri::command]
+fn discard_capture(control: State<'_, CaptureControl>) -> CommandResult<()> {
+    let mut slot = control
+        .try_lock()
+        .map_err(|_| "Captura ainda em andamento")?;
+    *slot = None;
+    Ok(())
 }
 
 #[tauri::command]
@@ -93,7 +109,10 @@ async fn add_item(
     image_base64: Option<String>,
 ) -> CommandResult<store::ReportState> {
     let image_bytes = if let Some(b64) = image_base64 {
-        let bytes = B64.decode(b64).map_err(|_| "Invalid image encoding")?;
+        if b64.len() > capture::MAX_PNG.div_ceil(3) * 4 {
+            return Err("Imagem excede o limite permitido".into());
+        }
+        let bytes = B64.decode(b64).map_err(|_| "Imagem inválida (encoding)")?;
         Some(bytes)
     } else {
         None
@@ -103,21 +122,33 @@ async fn add_item(
 }
 
 #[tauri::command]
-async fn save_report(
-    app: tauri::AppHandle,
-    state: State<'_, ManagedStore>,
-) -> CommandResult<bool> {
+async fn save_report(app: tauri::AppHandle, state: State<'_, ManagedStore>) -> CommandResult<bool> {
     let (items, draft_dir) = {
         let s = state.lock().map_err(|_| "Store lock failed")?;
         match s.take_draft()? {
             Some(v) => v,
-            None => return Err("No active report to save".into()),
+            None => return Err("Nenhum relatório ativo para salvar".into()),
         }
     };
 
-    let stem = {
-        let now = store::now_unix().unwrap_or(0);
-        format!("relatorio_{now}")
+    let now_secs = store::now_unix().unwrap_or(0);
+    let stem = format!("relatorio_{now_secs}");
+    // Compute UTC date for report header (local timezone formatting done client-side
+    // was removed from native.ts; UTC date is acceptable for the report label).
+    let date = {
+        let days = now_secs / 86400;
+        // Days since 1970-01-01 → Gregorian date (proleptic, UTC).
+        let z = days + 719468;
+        let era = z / 146097;
+        let doe = z % 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = if m <= 2 { y + 1 } else { y };
+        format!("{y:04}-{m:02}-{d:02}")
     };
 
     let path = tauri::async_runtime::spawn_blocking(move || {
@@ -135,9 +166,11 @@ async fn save_report(
         return Ok(false);
     };
 
-    let dest = path.into_path().map_err(|_| "Invalid destination path")?;
+    let dest = path
+        .into_path()
+        .map_err(|_| "Caminho de destino inválido")?;
 
-    report::generate(&items, &draft_dir, &dest)?;
+    report::generate(&items, &draft_dir, &dest, &date)?;
 
     // Clear the draft after successful save.
     {
@@ -155,7 +188,7 @@ fn main() {
             let data_dir = app.path().app_data_dir()?;
             let s = store::Store::open(&data_dir).map_err(std::io::Error::other)?;
             app.manage(Mutex::new(s));
-            app.manage(CaptureControl::default());
+            app.manage(CaptureControl::new(None));
 
             // Position the window on the right side of the primary monitor.
             if let Some(window) = app.get_webview_window("main") {
@@ -163,8 +196,8 @@ fn main() {
                     let size = monitor.size();
                     let scale = monitor.scale_factor();
                     let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
-                        width: 320,
-                        height: 200,
+                        width: 76,
+                        height: 76,
                     });
                     let x = ((size.width as f64 - win_size.width as f64) / scale) as i32 - 16;
                     let y = ((size.height as f64 * 0.35) / scale) as i32;
@@ -178,6 +211,8 @@ fn main() {
             start_report,
             cancel_report,
             capture_screenshot,
+            finish_capture,
+            discard_capture,
             add_item,
             save_report,
         ])
@@ -190,5 +225,32 @@ mod tests {
     #[test]
     fn sanity() {
         assert_eq!(2 + 2, 4);
+    }
+
+    fn utc_date(now_secs: u64) -> String {
+        let days = now_secs / 86400;
+        let z = days + 719468;
+        let era = z / 146097;
+        let doe = z % 146097;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let y = if m <= 2 { y + 1 } else { y };
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    #[test]
+    fn utc_date_known_timestamps() {
+        // Unix epoch
+        assert_eq!(utc_date(0), "1970-01-01");
+        // 2026-12-14 00:00:00 UTC
+        assert_eq!(utc_date(1797206400), "2026-12-14");
+        // leap day 2000-02-29
+        assert_eq!(utc_date(951782400), "2000-02-29");
+        // last second before midnight 2026-12-14
+        assert_eq!(utc_date(1797206399), "2026-12-13");
     }
 }
