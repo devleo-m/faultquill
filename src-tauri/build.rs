@@ -10,6 +10,15 @@ fn main() {
             "capture_evidence",
             "save_finding",
             "discard_draft",
+            "cancel_capture",
+            "save_draft_text",
+            "update_finding",
+            "delete_finding",
+            "review_session",
+            "regenerate_report",
+            "evidence_preview",
+            "open_session_folder",
+            "shortcut_status",
         ]),
     ))
     .expect("failed to configure FaultQuill build");

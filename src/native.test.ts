@@ -1,9 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { expect, it, vi } from "vitest";
 import {
+  updateFinding,
+  deleteFinding,
+  saveDraftText,
+  cancelCapture,
   captureEvidence,
   createProject,
-  deleteFinding,
   discardDraft,
   finalizeSession,
   getRuntimeInfo,
@@ -11,7 +14,6 @@ import {
   minimizeWindow,
   saveFinding,
   startSession,
-  updateFinding,
 } from "./native";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -64,11 +66,30 @@ it("exposes only session IDs and validated finding input for capture operations"
   ]);
 });
 
-it("passes finding ID and input for update and only IDs for delete", async () => {
+it("uses draft identity and a narrow cancellation command", async () => {
   vi.mocked(invoke).mockClear();
-  const snapshot = { projects: [], sessions: [], capture: null };
-  vi.mocked(invoke).mockResolvedValue(snapshot);
-  const input = { description: "Fixed", expected: "", category: "", severity: "" };
+  const input = {
+    description: "Draft",
+    expected: "",
+    category: "",
+    severity: "",
+  };
+  await saveDraftText("s1", "d1", input);
+  await cancelCapture();
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["save_draft_text", { sessionId: "s1", draftId: "d1", input }],
+    ["cancel_capture"],
+  ]);
+});
+
+it("uses narrow edit and delete commands", async () => {
+  vi.mocked(invoke).mockClear();
+  const input = {
+    description: "Fixed",
+    expected: "",
+    category: "",
+    severity: "",
+  };
   await updateFinding("s1", "FQ-001", input);
   await deleteFinding("s1", "FQ-001");
   expect(vi.mocked(invoke).mock.calls).toEqual([

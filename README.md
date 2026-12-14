@@ -23,14 +23,14 @@
 
 FaultQuill is a desktop application that streamlines manual QA sessions. Instead of juggling screenshot tools, image editors, text files, and file managers, the tester works in one place: capture a region of the screen, annotate it, describe the problem, save the finding, and immediately resume testing.
 
-At the end of a session, FaultQuill generates a Markdown report with relative image links — ready to hand off to a developer, attach to a ticket, or pass to a code review agent.
+FQ-007 implements derived Markdown reports with relative image links from canonical JSON and PNG evidence.
 
 **Key properties:**
 
 - **Offline and local-first** — no accounts, no cloud, no telemetry. All data lives on the user's filesystem.
 - **Privacy by default** — evidence files and metadata are stored with `0600`/`0700` permissions. Only the final annotated screenshot is kept; original captures are discarded.
-- **Atomic persistence** — every write uses a stage-then-rename pattern with `fsync` before commit, so a crash at any point leaves data in a known-good state.
-- **Single binary** — Tauri produces a self-contained desktop executable with a minimal system footprint.
+- **Atomic persistence** — staged writes and directory synchronization protect canonical data; interrupted operations can still require recovery. Unacknowledged changes are not guaranteed.
+- **Desktop executable** — Tauri builds a Linux executable requiring the supported system libraries and Flameshot for capture. Resource usage remains to be measured.
 
 ---
 
@@ -53,7 +53,7 @@ At the end of a session, FaultQuill generates a Markdown report with relative im
 
 ### Capability-based IPC security
 
-The frontend never receives filesystem paths or raw data. All commands are declared in a Tauri capability file; any command not listed is rejected at the framework level before it reaches Rust code.
+The frontend receives display-only output paths and metadata, but cannot submit arbitrary filesystem destinations or access a general filesystem API. All commands are declared in a Tauri capability file; any command not listed is rejected at the framework level before it reaches Rust code.
 
 ```
 Frontend (React) → Tauri IPC → Rust command handlers → filesystem
@@ -73,7 +73,7 @@ Every metadata mutation follows the same pattern to guarantee no partial writes 
 5. Remove temp file on any failure before the rename
 ```
 
-Orphaned `.tmp-*`, `.pending-*`, and `.discarded-*` entries from previous crashes are cleaned up automatically on the next startup.
+Recognized interrupted artifacts are preserved in private `.recovery` directories on reload, rather than automatically deleted.
 
 ### Session and finding lifecycle
 
@@ -136,9 +136,9 @@ FaultQuill is designed to never silently lose data:
 
 - A crash during a write leaves a `.tmp-*` orphan that is cleaned on next start — the previous committed state is unaffected.
 - A crash during session creation leaves a `.pending-*` orphan — the session never appears in the workspace until fully committed.
-- A crash during `delete_finding` leaves a `.deleted-*` orphan — cleaned on next start, never causes data corruption.
+- A legacy `.deleted-*` artifact is inspected and quarantined on recovery. New explicit deletions move the finding out of the active list into `.recovery` after reserving its ID.
 - Malformed or schema-mismatched metadata returns an error; nothing is auto-reset.
-- Draft evidence and text survive restarts and are recovered automatically on `get_workspace`.
+- Acknowledged draft text and evidence are recovered on `get_workspace`; an abrupt exit can lose unsaved input during the debounce or an interrupted write.
 
 ---
 
@@ -161,9 +161,9 @@ pnpm tauri build --no-bundle  # release binary (no installer)
 
 The test suite covers both the Rust core and the React frontend:
 
-**Rust (27 tests):** session lifecycle and state transitions, restart recovery, single-writer enforcement, symlink rejection, corrupt metadata detection, orphan cleanup, finding atomicity, `update_finding` staged replace, `delete_finding` staged remove, file permission verification, provider cancellation.
+**Rust:** session lifecycle and state transitions, restart recovery, single-writer enforcement, symlink rejection, corrupt metadata detection, orphan cleanup, finding atomicity, `update_finding` staged replace, `delete_finding` staged remove, file permission verification, provider cancellation.
 
-**Frontend (20 tests):** workspace mutations, session start/finalize confirmation flow, capture and draft lifecycle, save failure recovery with stale guard, finding edit and delete confirmation flows, IPC command signatures.
+**Frontend:** workspace mutations, session start/finalize confirmation flow, capture and draft lifecycle, save failure recovery with stale guard, finding edit and delete confirmation flows, IPC command signatures.
 
 ---
 
@@ -176,10 +176,10 @@ The test suite covers both the Rust core and the React frontend:
 | FQ-003 Runnable desktop + CI | Merged |
 | FQ-004 Projects, sessions, workspace controls | Merged |
 | FQ-005 Capture and finding workflow | Merged |
-| FQ-006 Reliable persistence and recovery | **Merged** |
-| FQ-007 Markdown reports and session review | Pending |
-| FQ-008 Local QA, performance, packaging | Pending |
-| FQ-009 Release pipeline and MVP acceptance | Pending |
+| FQ-006 Reliable persistence and recovery | R2 merged; CI passed; manual acceptance pending |
+| FQ-007 Markdown reports and session review | Merged (PR #17); CI passed; manual acceptance pending |
+| FQ-008 Local QA, performance, packaging | Merged (PRs #18–21); package CI passed; manual acceptance pending |
+| FQ-009 Release pipeline and MVP acceptance | Implementation; acceptance and publication pending |
 
 ---
 
@@ -192,3 +192,20 @@ Default integration branch is `development`. Feature branches target `developmen
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## FQ-006-R2 — Recovery and editing
+
+Draft input uses a 500 ms debounce, stable draft UUID and atomic metadata. Ordinary close attempts to flush new-finding text; unsaved edits of committed findings must be saved or explicitly cancelled before closing. Capture has a five-minute deadline and explicit cancellation of the launched child. Unknown nonzero exits remain ambiguous and require local verification. Startup/reload validates registered sessions and decoded PNGs. Unavailable or damaged projects are identified; all mutations remain disabled until recovery succeeds. Recognized interrupted artifacts, explicitly deleted findings and discarded drafts are retained privately in .recovery for manual review. This is not secure erasure. The per-session finding-sequence.json high-water mark reserves IDs before publication and deletion. Migration starts from the highest ID still observable in live findings or valid legacy deletion artifacts; IDs permanently erased by an older version cannot be reconstructed. Reports, preview, global shortcut and package validation remain pending. No CI or manual acceptance is claimed for R2 until verified.
+
+
+## FQ-007 — Reports and review
+
+FQ-007 generates a deterministic `REPORT.md` when a session is created, a finding is committed/edited/deleted, and a session is finalized. Reload regenerates missing or stale reports after successful recovery; report generation never rolls back a committed finding. The Session review & report panel reads active and finalized sessions, exposes report status, offers manual regeneration, opens the session directory with the local desktop file manager, and previews individual images on demand. The initial FQ-007 preview was a maximum 384-pixel-edge thumbnail; FQ-008 increases this to 768 pixels. The original evidence is unchanged. It is generated in memory and not persisted. The report only includes committed findings and relative links. To share a report, copy `REPORT.md` and the `findings/` directory together; do not include `.draft`, `.recovery`, app-data or unpublished artifacts. Inspect evidence for sensitive content before sharing. No cloud, extra dependencies or automatic upload is introduced. FQ-007 PR and development CI passed; local acceptance remains pending. FQ-006-R2 CI passed on PR #15 and development; its real Ubuntu acceptance remains unverified in the repository.
+
+## Ubuntu installation and global capture (FQ-008)
+
+Build locally with `pnpm tauri build --bundles deb`. Inspect the package under `src-tauri/target/release/bundle/deb/` and install the actual `.deb` with apt. The desktop entry/icon are generated by Tauri; Flameshot and xdg-utils are runtime dependencies. Configure a system keyboard shortcut to run `/usr/bin/faultquill --capture` (suggested Ctrl+Alt+Shift+F, or any free combination). Start FaultQuill and an active session first. The shortcut sends a fixed local request to the existing process; it never starts a second GUI. The manual Capture button remains available. No global key logger or network service. Preview up to 768 pixels on demand directly beside the finding form; original PNGs remain unchanged. Install, shortcut behavior on the actual compositor, CPU/RSS and latency measurements must be recorded in [Ubuntu QA](docs/QA-UBUNTU.md) before FQ-008 acceptance. No new dependencies in Rust/npm. No automatic update or publication yet.
+
+## Release and distribution (FQ-009)
+
+The Rust release utility `fq-release` shares the existing QA crate and lockfile. It validates Debian packages, collects a conservative third-party notice inventory, stages release assets and verifies acceptance. The tag-driven GitHub workflow reuses CI and creates only a draft release after recorded approval. See [Release process](docs/RELEASE.md), [Ubuntu QA](docs/QA-UBUNTU.md), [Acceptance record](docs/RELEASE-ACCEPTANCE.md) and [Third-party notices](docs/THIRD-PARTY-NOTICES.md). Version 0.1.0 remains a candidate until all gates pass. Publication is manual.

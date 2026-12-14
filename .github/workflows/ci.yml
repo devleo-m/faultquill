@@ -5,13 +5,19 @@ on:
     branches: [development, master]
   push:
     branches: [development, master]
+  workflow_call:
+    inputs:
+      release_version:
+        description: Version of the validated release tag (without v)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ubuntu-quality:
@@ -47,6 +53,7 @@ jobs:
           workspaces: |
             src-tauri
             tools/capture-poc
+            tools/qa
       - name: Install locked frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Frontend quality gate
@@ -62,9 +69,45 @@ jobs:
           cargo clippy --manifest-path tools/capture-poc/Cargo.toml --all-targets --locked -- -D warnings
           cargo test --manifest-path tools/capture-poc/Cargo.toml --locked
           cargo build --manifest-path tools/capture-poc/Cargo.toml --release --locked
-      - name: Release-mode desktop binary
-        run: pnpm tauri build --no-bundle
+      - name: QA tools gate
+        run: |
+          cargo fmt --manifest-path tools/qa/Cargo.toml --all -- --check
+          cargo clippy --manifest-path tools/qa/Cargo.toml --all-targets --locked -- -D warnings
+          cargo test --manifest-path tools/qa/Cargo.toml --locked
+          cargo build --manifest-path tools/qa/Cargo.toml --release --locked
+      - name: Release-mode desktop binary and Debian package
+        run: pnpm tauri build --bundles deb
+      - name: Verify Debian package metadata and desktop files
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t packages < <(find src-tauri/target/release/bundle/deb -maxdepth 1 -type f -name '*.deb' -print0)
+          test "${#packages[@]}" -eq 1
+          version="${EXPECTED_VERSION:-}"
+          if [[ -n "$version" ]]; then
+            tools/qa/target/release/fq-release verify-deb "${packages[0]}" "$version"
+          else
+            tools/qa/target/release/fq-release verify-deb "${packages[0]}"
+          fi
       - name: Verify tracked files unchanged
         run: |
           git --no-pager diff --exit-code
           test -z "$(git status --porcelain --untracked-files=normal)"
+      - name: Prepare verified release assets
+        if: ${{ inputs.release_version != '' }}
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          tools/qa/target/release/fq-release stage-release "$EXPECTED_VERSION" "$RUNNER_TEMP/fq-release"
+      - name: Upload release candidate assets
+        if: ${{ inputs.release_version != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: faultquill-release-assets
+          path: ${{ runner.temp }}/fq-release/
+          if-no-files-found: error
+          retention-days: 14

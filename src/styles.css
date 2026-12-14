@@ -224,3 +224,43 @@ button.secondary {
   display: grid;
   gap: 4px;
 }
+
+.session-review {
+  gap: 14px;
+}
+.review-finding {
+  border: 1px solid #62596f;
+  border-radius: 8px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+.review-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-preview {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.review-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #62596f;
+  border-radius: 8px;
+}
+
+.inline-evidence {
+  display: grid;
+  gap: 8px;
+}
+.inline-evidence h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.inline-evidence .review-preview img {
+  max-height: 60vh;
+  object-fit: contain;
+}

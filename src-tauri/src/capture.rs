@@ -1,49 +1,104 @@
 use std::{
-    io::Read,
-    process::{Command, Stdio},
+    io::{ErrorKind, Read},
+    os::fd::AsRawFd,
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 pub const MAX_PNG: usize = 32 * 1024 * 1024;
-const MAX_PIXELS: u64 = 40_000_000;
+pub(crate) const MAX_PIXELS: u64 = 40_000_000;
 
 pub trait CaptureProvider {
     fn capture(&self) -> Result<Option<Vec<u8>>, String>;
 }
 
-pub struct Flameshot;
+pub struct Flameshot<'a> {
+    pub cancel: &'a AtomicBool,
+}
 
-impl CaptureProvider for Flameshot {
-    fn capture(&self) -> Result<Option<Vec<u8>>, String> {
-        let mut child = Command::new("flameshot")
-            .args(["gui", "--raw"])
+// Only the child started by FaultQuill is killed, never an unrelated daemon.
+struct ChildGuard(Child);
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn capture_command(
+    mut command: Command,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, String> {
+    if cancel.load(Ordering::Acquire) {
+        return Ok(None);
+    }
+    let mut child = ChildGuard(
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| "Cannot launch Flameshot. Check that it is installed.")?;
-        let mut bytes = Vec::new();
-        let result = child
-            .stdout
-            .take()
-            .expect("piped stdout")
-            .take(MAX_PNG as u64 + 1)
-            .read_to_end(&mut bytes);
-        if result.is_err() || bytes.len() > MAX_PNG {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Capture output failed or exceeded 32 MiB".into());
-        }
-        let status = child
-            .wait()
-            .map_err(|_| "Cannot wait for capture provider")?;
-        if bytes.is_empty() && status.success() {
+            .map_err(|_| "Cannot launch capture provider. Check that Flameshot is installed.")?,
+    );
+    let mut stdout = child.0.stdout.take().ok_or("Missing capture pipe")?;
+    let fd = stdout.as_raw_fd();
+    // SAFETY: fd belongs to the live ChildStdout; fcntl only reads/sets its flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err("Cannot configure capture pipe".into());
+    }
+    let started = Instant::now();
+    let mut bytes = Vec::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut eof = false;
+    loop {
+        if cancel.load(Ordering::Acquire) {
             return Ok(None);
         }
-        if !status.success() {
-            return Err("Capture cancelled or failed; no evidence was added".into());
+        if started.elapsed() >= timeout {
+            return Err("Capture timed out; no evidence was added".into());
         }
-        // The persistence boundary validates decoded PNG data before writing.
-        Ok(Some(bytes))
+        if !eof {
+            match stdout.read(&mut buffer) {
+                Ok(0) => eof = true,
+                Ok(n) => {
+                    if bytes.len() + n > MAX_PNG {
+                        return Err("Capture exceeded 32 MiB".into());
+                    }
+                    bytes.extend_from_slice(&buffer[..n]);
+                    continue;
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(_) => return Err("Capture output failed".into()),
+            }
+        }
+        let status = child
+            .0
+            .try_wait()
+            .map_err(|_| "Cannot wait for capture provider")?;
+        if let (true, Some(status)) = (eof, status) {
+            if cancel.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            if status.success() {
+                return Ok(if bytes.is_empty() { None } else { Some(bytes) });
+            }
+            // Unknown nonzero status is not proof of cancellation.
+            return Err("Capture ended without confirmation (cancelled or provider failed)".into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+impl CaptureProvider for Flameshot<'_> {
+    fn capture(&self) -> Result<Option<Vec<u8>>, String> {
+        let mut command = Command::new("flameshot");
+        command.args(["gui", "--raw"]);
+        capture_command(command, self.cancel, Duration::from_secs(300))
     }
 }
 
@@ -108,5 +163,37 @@ mod tests {
         let mut trailing = bytes;
         trailing.push(0);
         assert!(validate_png(&trailing).is_err());
+    }
+    #[test]
+    fn hung_provider_times_out_and_is_reaped() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let result = capture_command(command, &AtomicBool::new(false), Duration::from_millis(80));
+        assert!(result.unwrap_err().contains("timed out"));
+    }
+    #[test]
+    fn explicit_cancel_ends_running_provider() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                cancel.store(true, Ordering::Release);
+            });
+            assert!(capture_command(command, &cancel, Duration::from_secs(3))
+                .unwrap()
+                .is_none());
+        });
+    }
+    #[test]
+    fn empty_success_and_unknown_nonzero_are_distinct() {
+        let cancel = AtomicBool::new(false);
+        assert!(
+            capture_command(Command::new("true"), &cancel, Duration::from_secs(3))
+                .unwrap()
+                .is_none()
+        );
+        assert!(capture_command(Command::new("false"), &cancel, Duration::from_secs(3)).is_err());
     }
 }
