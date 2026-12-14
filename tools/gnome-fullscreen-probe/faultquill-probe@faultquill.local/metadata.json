@@ -1,0 +1,6 @@
+{
+  "uuid": "faultquill-probe@faultquill.local",
+  "name": "FaultQuill fullscreen probe",
+  "description": "Local diagnostic only: tests a small compositor-level actor over fullscreen windows. Does not access FaultQuill reports.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"]
+}

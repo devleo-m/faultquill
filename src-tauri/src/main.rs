@@ -345,6 +345,56 @@ async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Com
     .map_err(|_| "Falha na tarefa de exportação; confira o destino e o rascunho")?
 }
 
+/// On GTK/Linux the windowing layer (tao) locks min=max to WebKit's natural
+/// size (~200×200) when resizable:false is applied, causing set_position to
+/// place the window mostly off-screen.  This resets the constraints and sets
+/// the DOCK type hint so the widget floats above Wayland-native app windows.
+#[cfg(target_os = "linux")]
+fn configure_widget_gtk(app: &tauri::AppHandle) {
+    use gtk::glib::object::Cast;
+    use gtk::prelude::{ContainerExt, GtkWindowExt, WidgetExt};
+
+    let Some(win) = app.get_webview_window("widget") else {
+        return;
+    };
+    let gtk_win = match win.gtk_window() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("FaultQuill: gtk_window: {e}");
+            return;
+        }
+    };
+
+    // Appear above Wayland-native app windows on GNOME.
+    gtk_win.set_type_hint(gdk::WindowTypeHint::Dock);
+
+    // Unlock the size: tao locks min=max to WebKit's natural size after
+    // applying resizable:false, which prevents set_size() from working.
+    gtk_win.set_resizable(true);
+
+    // Clear every descendant's minimum size request so WebKit cannot force
+    // GTK to grow the window back to 200×200.
+    fn clear_min(w: &gtk::Widget) {
+        w.set_size_request(1, 1);
+        if let Ok(c) = w.clone().downcast::<gtk::Container>() {
+            for child in c.children() {
+                clear_min(&child);
+            }
+        }
+        // c was consumed by downcast, original w already processed
+    }
+    for child in gtk_win.children() {
+        clear_min(&child);
+    }
+
+    // Resize to the correct physical size.  The reconciler will keep it here.
+    gtk_win.resize(48, 48);
+
+    // Re-lock: with the min requests cleared, GTK computes natural ≈ 48×48,
+    // so set_resizable(false) will store min=max=48 instead of 200.
+    gtk_win.set_resizable(false);
+}
+
 #[cfg(target_os = "linux")]
 fn configure_window_backend() {
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
@@ -394,6 +444,9 @@ fn main() {
                     });
                 }
             }
+
+            #[cfg(target_os = "linux")]
+            configure_widget_gtk(app.handle());
 
             shell::start_reconciler(app.handle().clone());
 
