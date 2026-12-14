@@ -5,11 +5,11 @@
 | Task | Objetivo | Estado |
 | --- | --- | --- |
 | FQM-001 | Capturador nativo Rust/XCap | PR #26 integrada; CI verde; captura e marcação relatadas pelo fundador; escala não aceita |
-| FQM-002-A | Identidade visual e tokens | Implementação; quality gates e aceitação visual pendentes |
-| FQM-002-B | Widget, clique e posicionamento | Planejada |
-| FQM-002-C | Overlay de captura e escala correta | Planejada |
-| FQM-002-D | Formulário, notificações e QA | Planejada |
-| FQM-003 | Markdown, PNG e ZIP | Planejada |
+| FQM-002-A | Identidade visual e tokens | PR #27 integrada |
+| FQM-002-B | Widget, clique e posicionamento | PR #29 integrada; backend X11/XWayland e ancoragem testados pelo fundador no Ubuntu/GNOME; Wayland puro NOT TESTED |
+| FQM-002-C | Overlay de captura e escala correta | PR #30 integrada; captura em tela cheia relatada pelo fundador como funcionando; outros compositores NOT TESTED |
+| FQM-002-D | Formulário, notificações e QA | Implementado; gates CI: formato, lint, typecheck, 62 testes frontend, 26 testes Rust, build .deb todos verdes; manifesto build.rs corrigido (`get_capture_preview`); limpeza do overlay após `show()` falhar e após recepção do canal corrigida; QA manual pendente pelo fundador |
+| FQM-003 | Exportação ZIP | Planejada (Markdown existente; ZIP não implementado) |
 | FQM-004 | Instalação e uso real | Planejada |
 
 Referência de UX: [Design System Obsidian](docs/DESIGN-SYSTEM.md).

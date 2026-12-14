@@ -158,29 +158,57 @@ async fn capture_screenshot(
     });
 
     if let Err(e) = overlay.show() {
-        app.state::<CaptureControl>()
-            .try_lock()
+        // Close the created window even if mapping failed.
+        let destroy = overlay.destroy();
+        // Keep main usable; always attempt all cleanup operations.
+        let clear = app
+            .state::<CaptureControl>()
+            .lock()
             .map(|mut s| *s = None)
-            .ok();
-        let _ = window.show();
+            .map_err(|_| "Capture lock poisoned");
+        let show = window.show();
+        if let Err(err) = destroy {
+            eprintln!("FaultQuill overlay cleanup: {err}");
+        }
+        if let Err(err) = clear {
+            eprintln!("FaultQuill capture cleanup: {err}");
+        }
+        if let Err(err) = show {
+            eprintln!("FaultQuill main restore: {err}");
+        }
         return Err(format!("Não foi possível exibir o capturador: {e}"));
     }
 
-    // Phase 3: block a thread (not the async runtime) waiting for the result.
-    let result = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(None))
-        .await
-        .map_err(|_| "Canal de captura falhou".to_string())?;
-
-    // Phase 4: tear down overlay and restore main.
-    let _ = overlay.destroy();
-    app.state::<CaptureControl>()
-        .try_lock()
-        .map(|mut s| *s = None)
-        .ok();
-    let _ = window.show();
-    let _ = window.set_focus();
-
-    Ok(result)
+    let received = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
+    // Do not return before cleanup, even if the receiver failed.
+    // A window already destroyed by the WM is an ordinary cancellation path.
+    if app.get_webview_window("capture-overlay").is_some() {
+        if let Err(e) = overlay.destroy() {
+            eprintln!("FaultQuill overlay cleanup: {e}");
+        }
+    }
+    let clear_result = {
+        let control = app.state::<CaptureControl>();
+        control
+            .lock()
+            .map(|mut slot| *slot = None)
+            .map_err(|_| "Não foi possível limpar o estado da captura".to_string())
+    };
+    let show_result = window
+        .show()
+        .map_err(|e| format!("Não foi possível restaurar o widget: {e}"));
+    if show_result.is_ok() {
+        if let Err(e) = window.set_focus() {
+            eprintln!("FaultQuill widget focus: {e}");
+        }
+    }
+    clear_result?;
+    show_result?;
+    match received {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err("Canal de captura encerrado sem resultado".into()),
+        Err(_) => Err("Canal de captura falhou".into()),
+    }
 }
 
 /// Called by capture-overlay. Returns the preview of the active capture.

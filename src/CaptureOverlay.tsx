@@ -7,78 +7,92 @@ export default function CaptureOverlay() {
   const [preview, setPreview] = useState<CapturePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const loaded = useRef(false);
+  const operation = useRef(false);
+  const request = useRef<Promise<CapturePreview> | null>(null);
 
   useEffect(() => {
-    // Guard against StrictMode double-invocation.
-    if (loaded.current) return;
-    loaded.current = true;
-    getCapturePreview()
-      .then(setPreview)
-      .catch((e: unknown) => setError(String(e)));
+    let alive = true;
+    request.current ??= getCapturePreview();
+    void request.current.then(
+      (value) => {
+        if (alive) setPreview(value);
+      },
+      (reason: unknown) => {
+        if (alive) setError(String(reason));
+      },
+    );
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  async function handleConfirm(crop: Rect, marks: Rect[]) {
-    if (busy) return;
+  async function complete(action: () => Promise<void>) {
+    if (operation.current) return;
+    operation.current = true;
     setBusy(true);
     setError(null);
     try {
-      await finishCapture(crop, marks);
-      // On success the backend delivers the result via its channel and then
-      // destroys this window. Stay frozen (don't setBusy(false)) so the user
-      // cannot interact while the window is closing.
-    } catch (e: unknown) {
-      // Geometry error: show it and let the user adjust or cancel.
+      await action();
+      // Success: Rust closes the overlay. Freeze controls until destruction.
+    } catch (e) {
+      // Failure: remain recoverable, including a second cancel attempt.
       setError(String(e));
+      operation.current = false;
       setBusy(false);
     }
   }
 
-  async function handleCancel() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await discardCapture();
-    } catch {
-      // Even on IPC error, the backend should clear state.
-    }
-    // Backend destroys this window after receiving None on the channel.
+  function cancel() {
+    void complete(discardCapture);
   }
+  function confirm(crop: Rect, marks: Rect[]) {
+    void complete(() => finishCapture(crop, marks));
+  }
+
+  useEffect(() => {
+    if (preview) return; // CaptureEditor owns Escape after preview arrives.
+    function key(event: KeyboardEvent) {
+      if (event.key === "Escape" && !operation.current) {
+        event.preventDefault();
+        cancel();
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [preview]);
 
   if (!preview) {
     return (
-      <div
-        className="capture-editor"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          flexDirection: "column",
-          gap: "16px",
-        }}
-        aria-busy={!error}
+      <section
+        className="capture-loading"
+        aria-label="Preparando captura"
+        aria-busy={!error || busy}
       >
-        {error && (
-          <>
-            <p className="error-msg" role="alert">
-              {error}
-            </p>
-            <button type="button" onClick={() => void handleCancel()}>
-              Cancelar
-            </button>
-          </>
+        {error ? (
+          <p className="error-msg" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p>Preparando captura…</p>
         )}
-      </div>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          onClick={cancel}
+        >
+          Cancelar
+        </button>
+      </section>
     );
   }
-
   return (
     <CaptureEditor
       preview={preview}
       busy={busy}
       error={error}
-      onConfirm={(crop, marks) => void handleConfirm(crop, marks)}
-      onCancel={() => void handleCancel()}
+      onConfirm={confirm}
+      onCancel={cancel}
     />
   );
 }
