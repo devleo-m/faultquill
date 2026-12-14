@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 import type { CapturePreview, Rect } from "./native";
+import { Icon } from "./Icons";
 
 type Point = { x: number; y: number };
 type Viewport = { left: number; top: number; width: number; height: number };
@@ -142,7 +143,9 @@ export default function CaptureEditor({
   const outline = (r: Rect, key: string | number) => {
     // Match the Rust inward-only 3 px border. Narrow marks become solid red.
     if (r.width <= 6 || r.height <= 6)
-      return <rect key={key} {...r} fill="#ff0000" pointerEvents="none" />;
+      return (
+        <rect key={key} {...r} fill="var(--annotation)" pointerEvents="none" />
+      );
     const t = 3;
     return (
       <rect
@@ -152,7 +155,7 @@ export default function CaptureEditor({
         width={r.width - t}
         height={r.height - t}
         fill="none"
-        stroke="#ff0000"
+        stroke="var(--annotation)"
         strokeWidth={t}
         pointerEvents="none"
       />
@@ -172,7 +175,7 @@ export default function CaptureEditor({
             disabled={busy || !marks.length || !!drag}
             onClick={() => setMarks((previous) => previous.slice(0, -1))}
           >
-            Desfazer
+            <Icon name="undo" /> Desfazer
           </button>
         )}
         {crop && (
@@ -181,11 +184,11 @@ export default function CaptureEditor({
             disabled={busy || !!drag}
             onClick={resetSelection}
           >
-            Nova seleção
+            <Icon name="selection" /> Nova seleção
           </button>
         )}
         <button type="button" disabled={busy} onClick={onCancel}>
-          Cancelar
+          <Icon name="close" /> Cancelar
         </button>
         {crop && (
           <button
@@ -194,7 +197,7 @@ export default function CaptureEditor({
             disabled={busy || !!drag}
             onClick={confirm}
           >
-            Confirmar
+            <Icon name="check" /> Confirmar
           </button>
         )}
       </div>

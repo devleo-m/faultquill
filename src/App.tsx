@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import CaptureEditor from "./CaptureEditor";
+import { BrandMark, Icon } from "./Icons";
 import {
   type CapturePreview,
   type Rect,
@@ -17,106 +18,7 @@ import {
   startReport,
 } from "./native";
 
-// ── SVG Icons ─────────────────────────────────────────────────────────────
-
-const IcoCamera = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-    <circle cx="12" cy="13" r="4" />
-  </svg>
-);
-
-const IcoPen = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M12 20h9" />
-    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-  </svg>
-);
-
-const IcoFlag = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-    <line x1="4" y1="22" x2="4" y2="15" />
-  </svg>
-);
-
-const IcoPlay = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <polygon points="5 3 19 12 5 21 5 3" />
-  </svg>
-);
-
-const IcoX = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <line x1="18" y1="6" x2="6" y2="18" />
-    <line x1="6" y1="6" x2="18" y2="18" />
-  </svg>
-);
-
-const IcoTrash = () => (
-  <svg
-    width="16"
-    height="16"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <polyline points="3 6 5 6 21 6" />
-    <path d="M19 6l-1 14H6L5 6" />
-    <path d="M10 11v6M14 11v6" />
-    <path d="M9 6V4h6v2" />
-  </svg>
-);
-
-// ── Window sizes (logical px) ──────────────────────────────────────────────
+// Keep the existing native window sizes and behavior until FQM-002-B/C.
 const SIZE_BTN = [76, 76] as const;
 const SIZE_MENU_IDLE = [260, 136] as const;
 const SIZE_MENU_ACTIVE = [260, 190] as const;
@@ -130,9 +32,10 @@ type Screen =
   | "capture-form"
   | "capture-editor";
 
+type ToastKind = "success" | "error";
 interface Toast {
   message: string;
-  icon: string;
+  kind: ToastKind;
 }
 
 export default function App() {
@@ -163,9 +66,9 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  function showToast(message: string, icon = "✅") {
+  function showToast(message: string, kind: ToastKind = "success") {
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ message, icon });
+    setToast({ message, kind });
     toastTimer.current = setTimeout(() => setToast(null), 4000);
   }
 
@@ -213,14 +116,12 @@ export default function App() {
       setScreen("active");
       goToButton();
     } catch (e) {
-      showToast(String(e), "❌");
+      showToast(String(e), "error");
     } finally {
       setBusy(false);
     }
   }
 
-  // Use one synchronous guard across all capture actions. A second click cannot
-  // start another native acquisition before React commits the busy state.
   async function handleCapture() {
     if (captureRunning.current || busy || !report.active) return;
     captureRunning.current = true;
@@ -261,7 +162,6 @@ export default function App() {
     setError(null);
     try {
       const b64 = await finishCapture(crop, marks);
-      // Clear before assigning the new image; the old implementation erased it.
       clearForm();
       setCapturedImage(b64);
       setCapturePreview(null);
@@ -346,7 +246,7 @@ export default function App() {
         goToButton();
       }
     } catch (e) {
-      showToast(String(e), "❌");
+      showToast(String(e), "error");
       goToButton();
     } finally {
       setBusy(false);
@@ -360,9 +260,9 @@ export default function App() {
       setReport({ active: false, item_count: 0 });
       setScreen("idle");
       goToButton();
-      showToast("Relatório descartado", "🗑️");
+      showToast("Relatório descartado");
     } catch (e) {
-      showToast(String(e), "❌");
+      showToast(String(e), "error");
     } finally {
       setBusy(false);
     }
@@ -373,7 +273,6 @@ export default function App() {
   }
 
   const isFormScreen = screen === "write-form" || screen === "capture-form";
-
   return (
     <>
       {screen === "capture-editor" && capturePreview && (
@@ -385,7 +284,6 @@ export default function App() {
           onCancel={() => void handleCancelCapture()}
         />
       )}
-
       {!isFormScreen && screen !== "capture-editor" && (
         <div className="widget">
           <div
@@ -394,7 +292,7 @@ export default function App() {
             onMouseLeave={handleWidgetLeave}
           >
             {menuOpen && (
-              <div className="menu">
+              <div className="menu" id="faultquill-actions">
                 {!report.active ? (
                   <>
                     <button
@@ -402,11 +300,11 @@ export default function App() {
                       onClick={handleStart}
                       disabled={busy}
                     >
-                      <IcoPlay /> Iniciar relatório
+                      <Icon name="play" /> Iniciar relatório
                     </button>
                     <div className="menu-divider" />
                     <button className="menu-item danger" onClick={handleQuit}>
-                      <IcoX /> Sair
+                      <Icon name="power" /> Sair
                     </button>
                   </>
                 ) : (
@@ -416,14 +314,14 @@ export default function App() {
                       onClick={handleCapture}
                       disabled={busy}
                     >
-                      <IcoCamera /> Print
+                      <Icon name="camera" /> Print
                     </button>
                     <button
                       className="menu-item"
                       onClick={handleWrite}
                       disabled={busy}
                     >
-                      <IcoPen /> Escrever
+                      <Icon name="pen" /> Escrever
                     </button>
                     <div className="menu-divider" />
                     <button
@@ -431,29 +329,32 @@ export default function App() {
                       onClick={handleFinalize}
                       disabled={busy}
                     >
-                      <IcoFlag /> Finalizar
+                      <Icon name="flag" /> Finalizar
                     </button>
                     <button
                       className="menu-item danger"
                       onClick={handleDiscard}
                       disabled={busy}
                     >
-                      <IcoTrash /> Descartar
+                      <Icon name="trash" /> Descartar
                     </button>
                   </>
                 )}
               </div>
             )}
-
             <button
               className={`fab${report.active ? " fab-active" : ""}`}
               onClick={toggleMenu}
               disabled={busy || screen === "capturing"}
               aria-label="FaultQuill"
+              aria-expanded={menuOpen}
+              aria-controls={menuOpen ? "faultquill-actions" : undefined}
             >
-              <img src="/icons/64x64.png" alt="" />
+              <BrandMark />
               {report.active && report.item_count > 0 && (
-                <span className="fab-badge">{report.item_count}</span>
+                <span className="fab-badge" aria-hidden="true">
+                  {report.item_count > 999 ? "999+" : report.item_count}
+                </span>
               )}
             </button>
           </div>
@@ -464,7 +365,6 @@ export default function App() {
           )}
         </div>
       )}
-
       {screen === "write-form" && (
         <div className="form-root">
           <div className="form-card">
@@ -492,7 +392,11 @@ export default function App() {
                 rows={5}
               />
             </label>
-            {error && <p className="error-msg">{error}</p>}
+            {error && (
+              <p className="error-msg" role="alert">
+                {error}
+              </p>
+            )}
             <div className="form-actions">
               <button
                 className="btn btn-ghost"
@@ -512,7 +416,6 @@ export default function App() {
           </div>
         </div>
       )}
-
       {screen === "capture-form" && capturedImage && (
         <div className="form-root">
           <div className="form-card">
@@ -545,7 +448,11 @@ export default function App() {
                 rows={3}
               />
             </label>
-            {error && <p className="error-msg">{error}</p>}
+            {error && (
+              <p className="error-msg" role="alert">
+                {error}
+              </p>
+            )}
             <div className="form-actions">
               <button
                 className="btn btn-ghost"
@@ -565,11 +472,14 @@ export default function App() {
           </div>
         </div>
       )}
-
       {toast && (
-        <div className="toast">
-          <span className="toast-icon">{toast.icon}</span>
-          {toast.message}
+        <div
+          className="toast"
+          data-kind={toast.kind}
+          role={toast.kind === "error" ? "alert" : "status"}
+        >
+          <Icon name={toast.kind === "error" ? "alert" : "check"} />
+          <span>{toast.message}</span>
         </div>
       )}
     </>
