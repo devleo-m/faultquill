@@ -195,13 +195,12 @@ export default function App() {
 
   // Success notice auto-dismisses after 2500ms.
   useEffect(() => {
-    if (view !== "notice" || notice?.kind !== "success" || busy || error)
-      return;
+    if (view !== "notice" || notice?.kind !== "success" || error) return;
     const timer = setTimeout(() => {
       void run(button);
     }, 2500);
     return () => clearTimeout(timer);
-  }, [view, notice, busy, error]);
+  }, [view, notice, error]);
 
   // Hover tracking: poll pointer position every 50ms while menu is open.
   // Closes after 250ms continuously outside widget + panel + gap region.
@@ -249,6 +248,12 @@ export default function App() {
   function closeMenu() {
     void run(button);
   }
+  function dismiss() {
+    setCurrentView("button");
+    setNotice(null);
+    setError(null);
+    void hidePanel();
+  }
   function cancelForm() {
     void run(async () => {
       await button();
@@ -285,14 +290,14 @@ export default function App() {
     if (
       !ready ||
       lock.current ||
-      view === "capturing" ||
-      view === "write" ||
-      view === "capture" ||
-      view === "notice"
+      viewRef.current === "capturing" ||
+      viewRef.current === "write" ||
+      viewRef.current === "capture" ||
+      viewRef.current === "notice"
     )
       return;
     // Menu already open: hover does nothing; click re-presents with focus.
-    if (view === "menu") {
+    if (viewRef.current === "menu") {
       if (focus) {
         void run(async () => {
           const kind = reportRef.current.active ? "active_menu" : "idle_menu";
@@ -521,7 +526,7 @@ export default function App() {
               className="icon-button"
               aria-label="Dispensar notificação"
               disabled={busy}
-              onClick={closeMenu}
+              onClick={dismiss}
             >
               <Icon name="close" />
             </button>
