@@ -1,404 +1,514 @@
 :root {
+  /* FaultQuill / Obsidian. No external fonts, images or UI packages. */
   --bg: #18171c;
+  --panel: #24222b;
   --surface: #35313f;
+  --hover: #302c39;
+  --border: #514b5c;
+  --border-hover: #827394;
   --accent: #a78bfa;
+  --accent-hover: #bba5fc;
+  --accent-ink: #18171c;
   --text: #f5f3fa;
-  --muted: #9d93b0;
-  --border: #4a4258;
+  --muted: #a29dad;
   --danger: #f87171;
-  font-family: system-ui, sans-serif;
+  --danger-bg: #38252d;
+  --success: #4ade80;
+  --annotation: #ff0000;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --fab-size: 48px;
+  --menu-width: 184px;
+  --icon-size: 16px;
+  --shadow-widget: 0 2px 8px rgb(0 0 0 / 22%);
+  --shadow-panel: 0 6px 18px rgb(0 0 0 / 28%);
+  --motion-press: 80ms;
+  --motion-hover: 120ms;
+  --motion-open: 150ms;
+  --motion-close: 100ms;
+  --motion-toast: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+
   color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
   font-synthesis: none;
+  color: var(--text);
 }
 
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
   margin: 0;
-  padding: 0;
+  background: transparent;
 }
 
 body {
-  background: transparent;
   overflow: hidden;
   user-select: none;
 }
 
-/* ── Floating widget root ─────────────────────────── */
-.widget {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  pointer-events: none;
+button,
+input,
+textarea {
+  font: inherit;
 }
 
-/* ── The 56×56 button ────────────────────────────── */
-.fab {
-  pointer-events: all;
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  transition:
-    transform 0.15s ease,
-    box-shadow 0.15s ease,
-    opacity 0.25s ease;
-  position: relative;
-  flex-shrink: 0;
-  opacity: 0.32;
+button {
+  color: inherit;
 }
 
-.menu-wrap:hover .fab {
-  opacity: 1;
-  transform: scale(1.05);
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+button:disabled {
+  cursor: default;
 }
 
-/* Accent border when a report is active — visible even without hovering */
-.fab.fab-active {
-  border-color: var(--accent);
-  box-shadow: 0 4px 16px rgba(167, 139, 250, 0.3);
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-.fab:active {
-  transform: scale(0.96);
-}
-
-.fab img {
-  width: 32px;
-  height: 32px;
+.fq-icon {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  flex: 0 0 var(--icon-size);
   display: block;
   pointer-events: none;
 }
 
-/* Badge showing item count */
-.fab-badge {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 10px;
-  font-weight: 700;
-  min-width: 18px;
-  height: 18px;
-  border-radius: 9px;
+.fq-brand-mark {
+  display: block;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* FQM-002-A: only paint/layout inside the existing Tauri window.
+   Native window anchoring and click-only interaction belong to 002-B. */
+.widget {
+  position: fixed;
+  inset: 0;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 4px;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2);
   pointer-events: none;
 }
 
-/* ── Popup menu ───────────────────────────────────── */
 .menu-wrap {
-  pointer-events: all;
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  pointer-events: auto;
+  flex: 0 0 auto;
+}
+
+.fab {
   position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 var(--fab-size);
+  width: var(--fab-size);
+  height: var(--fab-size);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-widget);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--ease-out),
+    border-color var(--motion-hover) var(--ease-out),
+    transform var(--motion-press) var(--ease-out);
+}
+
+.fab:hover:not(:disabled),
+.fab[aria-expanded="true"] {
+  background: var(--surface);
+  border-color: var(--border-hover);
+}
+
+.fab.fab-active {
+  border-color: var(--accent);
+}
+
+.fab:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.fab:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.fab-badge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  min-width: 15px;
+  height: 15px;
+  max-width: 36px;
+  padding: 0 3px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
 }
 
 .menu {
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  border-radius: 14px;
-  padding: 6px;
+  width: var(--menu-width);
+  flex: 0 0 var(--menu-width);
+  padding: var(--space-1);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
-  min-width: 170px;
-  animation: menu-in 0.14s ease;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+  animation: menu-in var(--motion-open) var(--ease-out) both;
 }
 
 @keyframes menu-in {
   from {
     opacity: 0;
-    transform: translateX(8px) scale(0.96);
+    transform: translateX(4px);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translateX(0);
   }
 }
 
 .menu-item {
+  width: 100%;
+  min-height: 32px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  color: var(--text);
-  font-size: 0.9rem;
-  font-weight: 500;
-  cursor: pointer;
-  border: none;
+  gap: var(--space-2);
+  padding: 6px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
   background: transparent;
-  width: 100%;
+  color: var(--text);
+  font-weight: 500;
   text-align: left;
-  transition: background 0.1s;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--ease-out),
+    color var(--motion-hover) var(--ease-out);
 }
 
-.menu-item:hover {
-  background: rgba(167, 139, 250, 0.12);
+.menu-item .fq-icon {
+  color: var(--muted);
 }
-
-.menu-item:active {
-  background: rgba(167, 139, 250, 0.22);
-}
-
-.menu-item.accent {
+.menu-item.accent,
+.menu-item.accent .fq-icon {
   color: var(--accent);
 }
-
-.menu-item.danger {
+.menu-item.danger,
+.menu-item.danger .fq-icon {
   color: var(--danger);
 }
-
-.menu-item svg {
-  flex-shrink: 0;
-  opacity: 0.85;
+.menu-item:hover:not(:disabled),
+.menu-item:focus-visible {
+  background: var(--hover);
 }
-
+.menu-item:active:not(:disabled) {
+  background: var(--surface);
+}
+.menu-item:disabled {
+  opacity: 0.5;
+}
+.menu-item:focus-visible {
+  outline-offset: -2px;
+}
 .menu-divider {
   height: 1px;
+  margin: 2px var(--space-2);
   background: var(--border);
-  margin: 4px 6px;
 }
 
-/* ── Form root (fills the resized window) ────────── */
+/* Temporary title/text form. Native positioning and notification sizing are
+   intentionally not changed in 002-A. */
 .form-root {
   position: fixed;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(24, 23, 28, 0.6);
-  backdrop-filter: blur(4px);
+  padding: var(--space-2);
+  background: transparent;
 }
 
 .form-card {
-  pointer-events: all;
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  border-radius: 16px;
-  padding: 20px;
-  width: 300px;
+  width: 304px;
+  max-width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.7);
-  animation: form-in 0.16s ease;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
+  animation: form-in var(--motion-open) var(--ease-out) both;
 }
 
 @keyframes form-in {
   from {
     opacity: 0;
-    transform: scale(0.94) translateY(8px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translateY(0);
   }
 }
 
 .form-card h2 {
-  font-size: 0.95rem;
-  font-weight: 600;
+  margin: 0;
   color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .form-card label {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 0.8rem;
+  gap: var(--space-1);
   color: var(--muted);
+  font-size: 12px;
   font-weight: 500;
 }
 
 .form-card input,
 .form-card textarea {
-  font: inherit;
-  font-size: 0.88rem;
-  color: var(--text);
-  background: var(--bg);
-  border: 1.5px solid var(--border);
-  border-radius: 8px;
-  padding: 8px 10px;
+  display: block;
   width: 100%;
-  transition: border-color 0.1s;
+  min-height: 36px;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  user-select: text;
+  transition: border-color var(--motion-hover) var(--ease-out);
 }
 
+.form-card input::placeholder,
+.form-card textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
 .form-card input:focus,
 .form-card textarea:focus {
-  outline: none;
   border-color: var(--accent);
 }
-
 .form-card textarea {
+  min-height: 72px;
   resize: vertical;
-  min-height: 70px;
 }
 
 .preview-img {
-  width: 100%;
-  border-radius: 8px;
-  border: 1.5px solid var(--border);
   display: block;
+  width: 100%;
   max-height: 120px;
   object-fit: contain;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
 }
 
 .form-actions {
   display: flex;
-  gap: 8px;
   justify-content: flex-end;
+  gap: var(--space-2);
 }
 
-.btn {
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 600;
-  padding: 8px 16px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  transition: opacity 0.1s;
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: wait;
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: var(--bg);
-}
-
-.btn-primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
-.btn-ghost {
+.btn,
+.capture-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  padding: 6px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
   background: transparent;
-  color: var(--muted);
-  border: 1.5px solid var(--border);
-}
-
-.btn-ghost:hover:not(:disabled) {
   color: var(--text);
-  border-color: var(--muted);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-hover) var(--ease-out),
+    border-color var(--motion-hover) var(--ease-out);
 }
 
-/* ── Error message ────────────────────────────────── */
+.btn-primary,
+.capture-toolbar .capture-confirm {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.btn-primary:hover:not(:disabled),
+.capture-toolbar .capture-confirm:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.btn-ghost:hover:not(:disabled),
+.capture-toolbar button:not(.capture-confirm):hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--border-hover);
+}
+
+.btn:disabled,
+.capture-toolbar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .error-msg {
-  font-size: 0.8rem;
+  max-width: 100%;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-control);
+  background: var(--danger-bg);
   color: var(--danger);
-  padding: 6px 8px;
-  background: rgba(248, 113, 113, 0.08);
-  border-radius: 6px;
-  border: 1px solid rgba(248, 113, 113, 0.25);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
 }
 
-/* ── Toast notification ───────────────────────────── */
 .toast {
-  pointer-events: all;
   position: fixed;
-  bottom: 16px;
-  right: 16px;
-  background: var(--surface);
-  border: 1.5px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 16px;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  z-index: 200;
+  max-width: calc(100% - 16px);
   display: flex;
   align-items: center;
-  gap: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  font-size: 0.85rem;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  box-shadow: var(--shadow-panel);
   color: var(--text);
-  animation: toast-in 0.2s ease;
-  z-index: 200;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: toast-in var(--motion-toast) var(--ease-out) both;
+}
+
+.toast[data-kind="success"] .fq-icon {
+  color: var(--success);
+}
+.toast[data-kind="error"] .fq-icon {
+  color: var(--danger);
 }
 
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translateY(0);
   }
 }
 
-.toast-icon {
-  font-size: 1.1rem;
-}
-
+/* Preserve the existing editor geometry until 002-C. Do NOT convert this
+   toolbar to an overlay or change SVG coordinate mapping in this task. */
 .capture-editor {
   position: fixed;
   inset: 0;
+  z-index: 500;
   display: flex;
   flex-direction: column;
-  background: #18171c;
-  color: #f5f3fa;
-  z-index: 500;
   overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
 }
+
 .capture-toolbar {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 8px;
   flex-wrap: wrap;
-  background: #35313f;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
 }
+
 .capture-toolbar span {
-  font-size: 13px;
-}
-.capture-toolbar button {
-  font: inherit;
-  font-size: 13px;
-  border: 1px solid #625970;
-  border-radius: 6px;
-  padding: 6px 10px;
-  color: #f5f3fa;
-  background: #18171c;
-  cursor: pointer;
-}
-.capture-toolbar button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.capture-toolbar .capture-confirm {
-  background: #a78bfa;
-  color: #18171c;
+  color: var(--muted);
+  font-size: 12px;
 }
 .capture-surface {
   flex: 1;
   min-height: 0;
   width: 100%;
+  height: 0;
   display: block;
   touch-action: none;
   cursor: crosshair;
-  height: 0;
 }
-/* Display the entire saved crop, not an additional clipped preview. */
-.preview-img {
-  object-fit: contain;
-}
-.form-card {
-  max-height: 100%;
-  overflow-y: auto;
+
+@media (prefers-reduced-motion: reduce) {
+  .fab,
+  .menu,
+  .menu-item,
+  .form-card,
+  .form-card input,
+  .form-card textarea,
+  .btn,
+  .toast,
+  .capture-toolbar button {
+    animation: none;
+    transition: none;
+  }
+  .fab:active:not(:disabled) {
+    transform: none;
+  }
 }

@@ -159,3 +159,54 @@ describe("widget capture", () => {
     expect(native.captureScreenshot).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("widget visual states", () => {
+  it("uses the official mark and exposes the expanded state", async () => {
+    const { container } = render(<App />);
+    await waitFor(() => expect(native.getReportState).toHaveBeenCalled());
+    const button = screen.getByRole("button", { name: "FaultQuill" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    const mark = container.querySelector(".fq-brand-mark");
+    expect(mark?.getAttribute("src")).toBe("/icons/faultquill-mark.svg");
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(button.getAttribute("aria-controls")).toBe("faultquill-actions");
+    expect(
+      screen.getByRole("button", { name: "Iniciar relatório" }),
+    ).toBeTruthy();
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("marks a recovered active report without duplicating the accessible name", async () => {
+    vi.mocked(native.getReportState).mockResolvedValueOnce({
+      active: true,
+      item_count: 2,
+    });
+    const { container } = render(<App />);
+    const button = screen.getByRole("button", { name: "FaultQuill" });
+    await waitFor(() =>
+      expect(button.classList.contains("fab-active")).toBe(true),
+    );
+    expect(container.querySelector(".fab-badge")?.textContent).toBe("2");
+    expect(
+      container.querySelector(".fab-badge")?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    fireEvent.click(button);
+    expect(screen.getByRole("button", { name: "Print" })).toBeTruthy();
+  });
+
+  it("renders errors using an SVG and an accessible alert instead of emoji", async () => {
+    vi.mocked(native.startReport).mockRejectedValueOnce(
+      "Não foi possível iniciar",
+    );
+    render(<App />);
+    await waitFor(() => expect(native.getReportState).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "FaultQuill" }));
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar relatório" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.getAttribute("data-kind")).toBe("error");
+    expect(alert.textContent).toBe("Não foi possível iniciar");
+    expect(alert.querySelector("svg")).toBeTruthy();
+  });
+});
