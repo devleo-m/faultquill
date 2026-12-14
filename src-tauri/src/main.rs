@@ -1,6 +1,7 @@
 mod anchor;
 mod autostart;
 mod capture;
+mod export_bundle;
 mod hover;
 mod report;
 mod shell;
@@ -66,6 +67,9 @@ async fn start_report(
         return Err("Uma exportação está em andamento".into());
     }
     let s = state.lock().map_err(|_| "Store lock failed")?;
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     s.start_report()
 }
 
@@ -78,6 +82,9 @@ async fn cancel_report(
         return Err("Uma exportação está em andamento".into());
     }
     let s = state.lock().map_err(|_| "Store lock failed")?;
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     s.cancel_report()
 }
 
@@ -284,6 +291,9 @@ async fn add_item(
         None
     };
     let s = state.lock().map_err(|_| "Store lock failed")?;
+    if export.0.load(std::sync::atomic::Ordering::Acquire) {
+        return Err("Uma exportação está em andamento".into());
+    }
     s.add_item(title, text, image_bytes)
 }
 
@@ -310,17 +320,14 @@ async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Com
         }
     }
     let now_secs = store::now_unix()?;
-    let stem = format!("relatorio_{now_secs}");
     let date = utc_date(now_secs);
     let dialog_app = app.clone();
     let path = tauri::async_runtime::spawn_blocking(move || {
         dialog_app
             .dialog()
             .file()
-            .set_title("Salvar relatório ZIP")
-            .add_filter("Relatório ZIP", &["zip"])
-            .set_file_name(format!("{stem}.zip"))
-            .blocking_save_file()
+            .set_title("Escolha a pasta para o relatório (PDF, ODT e ZIP)")
+            .blocking_pick_folder()
     })
     .await
     .map_err(|_| "Falha no seletor de destino")?;
@@ -333,11 +340,10 @@ async fn save_report(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Com
     let private_root = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let work_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || -> CommandResult<bool> {
-        let dest = report::destination(&chosen, &private_root)?;
         let state = work_app.state::<ManagedStore>();
         let s = state.lock().map_err(|_| "Store lock failed")?;
         let (items, draft_dir) = s.take_draft()?.ok_or("Nenhum relatório ativo")?;
-        report::generate(&items, &draft_dir, &dest, &date)?;
+        export_bundle::generate(&items, &draft_dir, &chosen, &private_root, &date, now_secs)?;
         s.complete_export()?;
         Ok(true)
     })
