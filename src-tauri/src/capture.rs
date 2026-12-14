@@ -1,199 +1,276 @@
-use std::{
-    io::{ErrorKind, Read},
-    os::fd::AsRawFd,
-    process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
-    time::{Duration, Instant},
-};
+use serde::{Deserialize, Serialize};
+use xcap::Monitor;
 
 pub const MAX_PNG: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_PIXELS: u64 = 40_000_000;
+const MAX_PIXELS: u64 = 40_000_000;
+const MAX_MARKS: usize = 64;
+const STROKE: u32 = 3;
 
-pub trait CaptureProvider {
-    fn capture(&self) -> Result<Option<Vec<u8>>, String>;
+type Result<T> = std::result::Result<T, String>;
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
 }
 
-pub struct Flameshot<'a> {
-    pub cancel: &'a AtomicBool,
+#[derive(Debug)]
+pub struct Frame {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
 }
 
-// Only the child started by FaultQuill is killed, never an unrelated daemon.
-struct ChildGuard(Child);
-impl Drop for ChildGuard {
-    fn drop(&mut self) {
-        if !matches!(self.0.try_wait(), Ok(Some(_))) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
+#[derive(Serialize)]
+pub struct Preview {
+    pub width: u32,
+    pub height: u32,
+    pub image_base64: String,
 }
 
-fn capture_command(
-    mut command: Command,
-    cancel: &AtomicBool,
-    timeout: Duration,
-) -> Result<Option<Vec<u8>>, String> {
-    if cancel.load(Ordering::Acquire) {
-        return Ok(None);
+fn pixel_bytes(width: u32, height: u32) -> Result<usize> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > MAX_PIXELS {
+        return Err("Dimensões de captura fora do limite".into());
     }
-    let mut child = ChildGuard(
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "Cannot launch capture provider. Check that Flameshot is installed.")?,
-    );
-    let mut stdout = child.0.stdout.take().ok_or("Missing capture pipe")?;
-    let fd = stdout.as_raw_fd();
-    // SAFETY: fd belongs to the live ChildStdout; fcntl only reads/sets its flags.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err("Cannot configure capture pipe".into());
+    Ok((pixels * 4) as usize)
+}
+
+fn checked(rect: Rect, width: u32, height: u32) -> Result<Rect> {
+    if rect.width == 0
+        || rect.height == 0
+        || rect.x.checked_add(rect.width).is_none_or(|end| end > width)
+        || rect
+            .y
+            .checked_add(rect.height)
+            .is_none_or(|end| end > height)
+    {
+        return Err("Retângulo fora dos limites da imagem".into());
     }
-    let started = Instant::now();
-    let mut bytes = Vec::new();
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut eof = false;
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Ok(None);
+    Ok(rect)
+}
+
+impl Frame {
+    fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self> {
+        if rgba.len() != pixel_bytes(width, height)? {
+            return Err("Dados da captura inválidos".into());
         }
-        if started.elapsed() >= timeout {
-            return Err("Capture timed out; no evidence was added".into());
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    pub fn capture_primary() -> Result<Self> {
+        let monitors =
+            Monitor::all().map_err(|e| format!("Não foi possível listar monitores: {e}"))?;
+        if monitors.is_empty() {
+            return Err("Nenhum monitor disponível para captura".into());
         }
-        if !eof {
-            match stdout.read(&mut buffer) {
-                Ok(0) => eof = true,
-                Ok(n) => {
-                    if bytes.len() + n > MAX_PNG {
-                        return Err("Capture exceeded 32 MiB".into());
+        // MVP: only the primary monitor. Never silently capture a different screen
+        // on a multi-monitor setup if its primary monitor cannot be determined.
+        let mut primary = None;
+        for monitor in &monitors {
+            if monitor.is_primary().unwrap_or(false) {
+                primary = Some(monitor);
+                break;
+            }
+        }
+        let monitor = primary
+            .or_else(|| (monitors.len() == 1).then(|| &monitors[0]))
+            .ok_or("Não foi possível identificar o monitor principal")?;
+        pixel_bytes(
+            monitor.width().map_err(|e| e.to_string())?,
+            monitor.height().map_err(|e| e.to_string())?,
+        )?;
+        let image = monitor.capture_image().map_err(|e| {
+            format!("Captura nativa falhou. Verifique as permissões do ambiente gráfico (X11/Wayland): {e}")
+        })?;
+        let (width, height) = image.dimensions();
+        Self::new(width, height, image.into_raw())
+    }
+
+    pub fn preview(&self) -> Result<Preview> {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let png = encode(self.width, self.height, &self.rgba)?;
+        Ok(Preview {
+            width: self.width,
+            height: self.height,
+            image_base64: STANDARD.encode(png),
+        })
+    }
+
+    pub fn finish(&self, crop: Rect, marks: &[Rect]) -> Result<Vec<u8>> {
+        let crop = checked(crop, self.width, self.height)?;
+        if marks.len() > MAX_MARKS {
+            return Err("Máximo de 64 marcações por captura".into());
+        }
+        for &mark in marks {
+            checked(mark, crop.width, crop.height)?;
+        }
+        let mut out = Vec::with_capacity(pixel_bytes(crop.width, crop.height)?);
+        for y in crop.y..crop.y + crop.height {
+            let start = (y as usize * self.width as usize + crop.x as usize) * 4;
+            let end = start + crop.width as usize * 4;
+            out.extend_from_slice(&self.rgba[start..end]);
+        }
+        // Draw an opaque red, inward-only border; no change to the interior.
+        for mark in marks {
+            let w = mark.width;
+            let h = mark.height;
+            for y in 0..h {
+                let row = ((mark.y + y) as usize * crop.width as usize + mark.x as usize) * 4;
+                let mut paint = |start: u32, end: u32| {
+                    for pixel in out[row + start as usize * 4..row + end as usize * 4]
+                        .as_chunks_mut::<4>()
+                        .0
+                    {
+                        *pixel = [255, 0, 0, 255];
                     }
-                    bytes.extend_from_slice(&buffer[..n]);
-                    continue;
+                };
+                if y < STROKE || h - y <= STROKE || w <= STROKE * 2 {
+                    paint(0, w);
+                } else {
+                    paint(0, STROKE);
+                    paint(w - STROKE, w);
                 }
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-                Err(_) => return Err("Capture output failed".into()),
             }
         }
-        let status = child
-            .0
-            .try_wait()
-            .map_err(|_| "Cannot wait for capture provider")?;
-        if let (true, Some(status)) = (eof, status) {
-            if cancel.load(Ordering::Acquire) {
-                return Ok(None);
-            }
-            if status.success() {
-                return Ok(if bytes.is_empty() { None } else { Some(bytes) });
-            }
-            // Unknown nonzero status is not proof of cancellation.
-            return Err("Capture ended without confirmation (cancelled or provider failed)".into());
-        }
-        std::thread::sleep(Duration::from_millis(25));
+        encode(crop.width, crop.height, &out)
     }
 }
 
-impl CaptureProvider for Flameshot<'_> {
-    fn capture(&self) -> Result<Option<Vec<u8>>, String> {
-        let mut command = Command::new("flameshot");
-        command.args(["gui", "--raw"]);
-        capture_command(command, self.cancel, Duration::from_secs(300))
+fn encode(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    if rgba.len() != pixel_bytes(width, height)? {
+        return Err("Buffer de imagem inválido".into());
     }
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(rgba).map_err(|e| e.to_string())?;
+        writer.finish().map_err(|e| e.to_string())?;
+    }
+    if bytes.len() > MAX_PNG {
+        return Err("PNG excede 32 MiB; reduza a resolução ou o tamanho da região".into());
+    }
+    Ok(bytes)
 }
 
-pub fn validate_png(bytes: &[u8]) -> Result<(u32, u32), String> {
+// Existing store expects a complete, bounded PNG. Retain its validation contract.
+pub fn validate_png(bytes: &[u8]) -> Result<(u32, u32)> {
     if bytes.len() > MAX_PNG
         || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || !bytes.ends_with(b"\x00\x00\x00\x00IEND\xae\x42\x60\x82")
     {
-        return Err("Expected complete PNG evidence of at most 32 MiB".into());
+        return Err("PNG inválido ou maior que 32 MiB".into());
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_limits(png::Limits {
         bytes: 64 * 1024 * 1024,
     });
-    let mut reader = decoder.read_info().map_err(|_| "Invalid PNG header")?;
+    let mut reader = decoder.read_info().map_err(|_| "Cabeçalho PNG inválido")?;
     let (width, height) = (reader.info().width, reader.info().height);
-    if width == 0
-        || height == 0
-        || u64::from(width) * u64::from(height) > MAX_PIXELS
-        || reader.info().animation_control.is_some()
+    pixel_bytes(width, height)?;
+    if reader.info().animation_control.is_some() || reader.output_buffer_size() > 160 * 1024 * 1024
     {
-        return Err("Unsupported PNG dimensions or animation".into());
+        return Err("PNG fora dos limites permitidos".into());
     }
-    let len = reader.output_buffer_size();
-    if len > 160 * 1024 * 1024 {
-        return Err("Decoded PNG exceeds memory limit".into());
-    }
-    let mut decoded = vec![0; len];
+    let mut decoded = vec![0; reader.output_buffer_size()];
     reader
         .next_frame(&mut decoded)
-        .map_err(|_| "Invalid PNG image data")?;
-    reader.finish().map_err(|_| "Invalid PNG ending")?;
+        .map_err(|_| "Imagem PNG inválida")?;
+    reader.finish().map_err(|_| "Final PNG inválido")?;
     Ok((width, height))
 }
 
 #[cfg(test)]
 pub fn test_png() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(&[0, 0, 0, 255, 255, 255]).unwrap();
-        writer.finish().unwrap();
-    }
-    bytes
+    encode(2, 1, &[0, 0, 0, 255, 255, 255, 255, 255]).unwrap()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn accepts_real_png() {
-        assert_eq!(validate_png(&test_png()).unwrap(), (2, 1));
+
+    fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
     }
-    #[test]
-    fn rejects_bad_and_truncated_png() {
-        let bytes = test_png();
-        assert!(validate_png(b"not png").is_err());
-        assert!(validate_png(&bytes[..bytes.len() - 1]).is_err());
-        let mut trailing = bytes;
-        trailing.push(0);
-        assert!(validate_png(&trailing).is_err());
+
+    fn fixture() -> Frame {
+        let rgba = (0..20)
+            .flat_map(|y| (0..20).flat_map(move |x| [x, y, 100, 255]))
+            .collect();
+        Frame::new(20, 20, rgba).unwrap()
     }
-    #[test]
-    fn hung_provider_times_out_and_is_reaped() {
-        let mut command = Command::new("sleep");
-        command.arg("30");
-        let result = capture_command(command, &AtomicBool::new(false), Duration::from_millis(80));
-        assert!(result.unwrap_err().contains("timed out"));
+
+    fn pixels(bytes: &[u8]) -> Vec<u8> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut out = vec![0; reader.output_buffer_size()];
+        reader.next_frame(&mut out).unwrap();
+        out
     }
+
     #[test]
-    fn explicit_cancel_ends_running_provider() {
-        let mut command = Command::new("sleep");
-        command.arg("30");
-        let cancel = AtomicBool::new(false);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(100));
-                cancel.store(true, Ordering::Release);
-            });
-            assert!(capture_command(command, &cancel, Duration::from_secs(3))
-                .unwrap()
-                .is_none());
-        });
+    fn crop_preserves_original_pixels_and_dimensions() {
+        let f = fixture();
+        let bytes = f.finish(rect(4, 5, 10, 10), &[]).unwrap();
+        assert_eq!(validate_png(&bytes).unwrap(), (10, 10));
+        let rgba = pixels(&bytes);
+        assert_eq!(&rgba[..4], &[4, 5, 100, 255]);
+        assert_eq!(&rgba[396..400], &[13, 14, 100, 255]);
     }
+
     #[test]
-    fn empty_success_and_unknown_nonzero_are_distinct() {
-        let cancel = AtomicBool::new(false);
-        assert!(
-            capture_command(Command::new("true"), &cancel, Duration::from_secs(3))
-                .unwrap()
-                .is_none()
-        );
-        assert!(capture_command(Command::new("false"), &cancel, Duration::from_secs(3)).is_err());
+    fn red_border_is_baked_in_but_center_unchanged() {
+        let f = fixture();
+        let bytes = f.finish(rect(4, 5, 12, 12), &[rect(1, 1, 10, 10)]).unwrap();
+        let rgba = pixels(&bytes);
+        let pixel = |x: usize, y: usize| &rgba[(y * 12 + x) * 4..(y * 12 + x + 1) * 4];
+        assert_eq!(pixel(1, 1), &[255, 0, 0, 255]);
+        assert_eq!(pixel(10, 10), &[255, 0, 0, 255]);
+        assert_eq!(pixel(5, 5), &[9, 10, 100, 255]);
+        assert_eq!(pixel(0, 0), &[4, 5, 100, 255]);
+        assert_eq!(f.rgba[0..4], [0, 0, 100, 255]);
+    }
+
+    #[test]
+    fn invalid_geometry_and_excess_marks_are_rejected() {
+        let f = fixture();
+        for crop in [
+            rect(0, 0, 0, 1),
+            rect(19, 19, 2, 2),
+            rect(u32::MAX, 0, 1, 1),
+        ] {
+            assert!(f.finish(crop, &[]).is_err());
+        }
+        assert!(f.finish(rect(1, 1, 10, 10), &[rect(9, 9, 2, 2)]).is_err());
+        assert!(f
+            .finish(rect(1, 1, 10, 10), &[rect(0, 0, 1, 1); 65])
+            .is_err());
+    }
+
+    #[test]
+    fn frame_and_png_limits_are_enforced() {
+        assert!(Frame::new(0, 1, vec![]).is_err());
+        assert!(Frame::new(u32::MAX, u32::MAX, vec![]).is_err());
+        assert!(Frame::new(2, 2, vec![0; 15]).is_err());
+        let mut bytes = test_png();
+        assert_eq!(validate_png(&bytes).unwrap(), (2, 1));
+        bytes.push(0);
+        assert!(validate_png(&bytes).is_err());
     }
 }

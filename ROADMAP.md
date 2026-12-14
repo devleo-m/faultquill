@@ -1,5 +1,21 @@
 # FaultQuill — Roadmap
 
+## Roadmap vigente — FaultQuill minimalista
+
+| Task | Objetivo | Estado |
+| --- | --- | --- |
+| FQM-001 | Capturador nativo Rust/XCap | PR #26 integrada; CI verde; captura e marcação relatadas pelo fundador; escala não aceita |
+| FQM-002-A | Identidade visual e tokens | Implementação; quality gates e aceitação visual pendentes |
+| FQM-002-B | Widget, clique e posicionamento | Planejada |
+| FQM-002-C | Overlay de captura e escala correta | Planejada |
+| FQM-002-D | Formulário, notificações e QA | Planejada |
+| FQM-003 | Markdown, PNG e ZIP | Planejada |
+| FQM-004 | Instalação e uso real | Planejada |
+
+Referência de UX: [Design System Obsidian](docs/DESIGN-SYSTEM.md).
+
+## Histórico anterior ao redesign (não representa o escopo atual)
+
 Status: foundation in progress. Merged code is distinct from tested and accepted code. Target: the maintainer's Ubuntu workstation.
 
 ## Development sequence
