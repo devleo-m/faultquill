@@ -12,6 +12,8 @@
     "allow-discard-capture",
     "allow-add-item",
     "allow-save-report",
+    "allow-anchor-window",
+    "allow-read-window-position",
     "core:window:allow-set-size",
     "core:window:allow-set-fullscreen",
     "core:window:allow-destroy"

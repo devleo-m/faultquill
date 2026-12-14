@@ -1,3 +1,4 @@
+mod anchor;
 mod capture;
 mod report;
 mod store;
@@ -181,7 +182,35 @@ async fn save_report(app: tauri::AppHandle, state: State<'_, ManagedStore>) -> C
     Ok(true)
 }
 
+#[tauri::command]
+async fn anchor_window(window: tauri::WebviewWindow) -> CommandResult<(i32, i32)> {
+    let target = anchor::apply(&window)?;
+    Ok((target.x, target.y))
+}
+
+#[tauri::command]
+async fn read_window_position(window: tauri::WebviewWindow) -> CommandResult<(i32, i32)> {
+    let p = window.outer_position().map_err(|e| e.to_string())?;
+    Ok((p.x, p.y))
+}
+
+#[cfg(target_os = "linux")]
+fn configure_window_backend() {
+    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    let has_x11 = std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty());
+    if session.eq_ignore_ascii_case("wayland") && has_x11 {
+        // Force X11/XWayland so GTK honours set_position on this Ubuntu/GNOME session.
+        // Executed once at startup, before GTK/Tauri initialisation.
+        // XDG_SESSION_TYPE and WAYLAND_DISPLAY are intentionally preserved so XCap
+        // can still capture Wayland windows.
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    configure_window_backend();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -190,19 +219,11 @@ fn main() {
             app.manage(Mutex::new(s));
             app.manage(CaptureControl::new(None));
 
-            // Position the window on the right side of the primary monitor.
+            // Best-effort positioning at startup; reliable positioning is done
+            // via anchor_window IPC called from the frontend after the window
+            // is visible (compositor ignores set_position before mapping).
             if let Some(window) = app.get_webview_window("main") {
-                if let Some(monitor) = window.primary_monitor().ok().flatten() {
-                    let size = monitor.size();
-                    let scale = monitor.scale_factor();
-                    let win_size = window.outer_size().unwrap_or(tauri::PhysicalSize {
-                        width: 76,
-                        height: 76,
-                    });
-                    let x = ((size.width as f64 - win_size.width as f64) / scale) as i32 - 16;
-                    let y = ((size.height as f64 * 0.35) / scale) as i32;
-                    let _ = window.set_position(tauri::PhysicalPosition { x, y });
-                }
+                let _ = anchor::apply(&window);
             }
             Ok(())
         })
@@ -215,6 +236,8 @@ fn main() {
             discard_capture,
             add_item,
             save_report,
+            anchor_window,
+            read_window_position,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run FaultQuill");

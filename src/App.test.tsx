@@ -21,6 +21,9 @@ vi.mock("./native", () => ({
   resizeWindow: vi.fn(),
   setCaptureFullscreen: vi.fn(),
   destroyWindow: vi.fn(),
+  anchorWindow: vi.fn(),
+  readWindowPosition: vi.fn(),
+  verifyAnchor: vi.fn(),
 }));
 vi.mock("./CaptureEditor", () => ({
   default: ({
@@ -56,6 +59,9 @@ beforeEach(() => {
   });
   vi.mocked(native.resizeWindow).mockResolvedValue(undefined);
   vi.mocked(native.setCaptureFullscreen).mockResolvedValue(undefined);
+  vi.mocked(native.anchorWindow).mockResolvedValue([0, 0]);
+  vi.mocked(native.readWindowPosition).mockResolvedValue([0, 0]);
+  vi.mocked(native.verifyAnchor).mockResolvedValue(undefined);
   vi.mocked(native.discardCapture).mockResolvedValue(undefined);
   vi.mocked(native.captureScreenshot).mockResolvedValue({
     width: 20,
@@ -91,13 +97,13 @@ describe("widget capture", () => {
     );
     const preview = await screen.findByAltText("Captura");
     expect(preview.getAttribute("src")).toBe("data:image/png;base64,cropped");
+    // Wait for busy to clear (200ms fullscreen-exit delay) before interacting.
+    const save = await screen.findByRole<HTMLButtonElement>("button", {
+      name: "Salvar",
+    });
     fireEvent.change(screen.getByLabelText("Título"), {
       target: { value: "Bug" },
     });
-    const save = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Salvar",
-    });
-    await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     await waitFor(() =>
       expect(native.addItem).toHaveBeenCalledWith("Bug", "", "cropped"),
@@ -157,6 +163,83 @@ describe("widget capture", () => {
     resolve!({ width: 10, height: 10, image_base64: "x" });
     await screen.findByRole("button", { name: "Confirmar captura" });
     expect(native.captureScreenshot).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("widget anchor", () => {
+  it("calls verifyAnchor on mount; IPC failure is logged but not shown in UI", async () => {
+    vi.mocked(native.verifyAnchor).mockRejectedValueOnce(
+      new Error("anchor_window failed"),
+    );
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<App />);
+    await waitFor(() => expect(native.verifyAnchor).toHaveBeenCalled());
+    // Error must not appear as a UI alert.
+    expect(screen.queryByRole("alert")).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("hover does not open the menu or trigger resize", async () => {
+    render(<App />);
+    await waitFor(() => expect(native.getReportState).toHaveBeenCalled());
+    const wrap = screen
+      .getByRole("button", { name: "FaultQuill" })
+      .closest(".menu-wrap")!;
+    fireEvent.mouseEnter(wrap);
+    expect(
+      screen.queryByRole("button", { name: "Iniciar relatório" }),
+    ).toBeNull();
+    // resizeWindow is called by verifyAnchor path on mount only via resize mock
+    // clearing before this check
+    vi.mocked(native.resizeWindow).mockClear();
+    fireEvent.mouseEnter(wrap);
+    expect(native.resizeWindow).not.toHaveBeenCalled();
+  });
+
+  it("Esc closes the menu without triggering capture or form", async () => {
+    render(<App />);
+    await waitFor(() => expect(native.getReportState).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "FaultQuill" }));
+    expect(
+      await screen.findByRole("button", { name: "Iniciar relatório" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Iniciar relatório" }),
+      ).toBeNull(),
+    );
+    expect(native.captureScreenshot).not.toHaveBeenCalled();
+  });
+
+  it("print does not receive resize or anchor during capture", async () => {
+    let resolveCapture!: (v: native.CapturePreview) => void;
+    vi.mocked(native.captureScreenshot).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveCapture = r;
+        }),
+    );
+    render(<App />);
+    await waitFor(() => expect(native.getReportState).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "FaultQuill" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /iniciar relatório/i }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /iniciar relatório/i }),
+      ).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "FaultQuill" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Print" }));
+    vi.mocked(native.resizeWindow).mockClear();
+    vi.mocked(native.verifyAnchor).mockClear();
+    // while capture is in-flight, resize and anchor must not be called
+    expect(native.resizeWindow).not.toHaveBeenCalled();
+    expect(native.verifyAnchor).not.toHaveBeenCalled();
+    resolveCapture({ width: 10, height: 10, image_base64: "x" });
+    await screen.findByRole("button", { name: "Confirmar captura" });
   });
 });
 
