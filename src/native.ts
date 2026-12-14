@@ -30,10 +30,8 @@ export const getReportState = (): Promise<ReportState> =>
   invoke("get_report_state");
 export const startReport = (): Promise<ReportState> => invoke("start_report");
 export const cancelReport = (): Promise<void> => invoke("cancel_report");
-// Returns the final cropped PNG as base64, or null if the user cancelled.
 export const captureScreenshot = (): Promise<string | null> =>
   invoke("capture_screenshot");
-// Called exclusively by the capture-overlay window.
 export const getCapturePreview = (): Promise<CapturePreview> =>
   invoke("get_capture_preview");
 export const finishCapture = (crop: Rect, marks: Rect[]): Promise<void> =>
@@ -51,8 +49,15 @@ export const widgetSnapshot = (): Promise<WidgetSnapshot> =>
   invoke("widget_snapshot");
 export const publishWidget = (status: WidgetStatus): Promise<void> =>
   invoke("publish_widget", { status });
-export const widgetToggle = (): Promise<void> => invoke("widget_toggle");
-export const showPanel = (kind: PanelKind): Promise<void> =>
-  invoke("show_panel", { kind });
+// focus=true when triggered by explicit click; false for hover.
+export const widgetOpen = (focus: boolean): Promise<void> =>
+  invoke("widget_open", { focus });
+// focus defaults to true for form kinds, false otherwise.
+export const showPanel = (
+  kind: PanelKind,
+  focus = kind === "form",
+): Promise<void> => invoke("show_panel", { kind, focus });
 export const hidePanel = (): Promise<void> => invoke("hide_panel");
+// Returns true when the pointer is within the widget, panel, or the gap between them.
+export const pointerInMenu = (): Promise<boolean> => invoke("pointer_in_menu");
 export const quitShell = (): Promise<void> => invoke("quit_shell");

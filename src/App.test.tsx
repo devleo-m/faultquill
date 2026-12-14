@@ -29,13 +29,15 @@ vi.mock("./native", () => ({
   publishWidget: vi.fn(),
   showPanel: vi.fn(),
   hidePanel: vi.fn(),
+  pointerInMenu: vi.fn(),
   quitShell: vi.fn(),
 }));
 
-function fireToggle() {
-  const handler = listenerMap.get("fq:widget-toggle");
-  if (!handler) throw new Error("fq:widget-toggle listener not registered");
-  act(() => handler(undefined));
+// Fire a widget-open event (hover = focus:false, click = focus:true).
+function fireOpen(focus = false) {
+  const handler = listenerMap.get("fq:widget-open");
+  if (!handler) throw new Error("fq:widget-open listener not registered");
+  act(() => handler(focus));
 }
 
 beforeEach(() => {
@@ -57,19 +59,20 @@ beforeEach(() => {
   vi.mocked(native.addItem).mockResolvedValue({ active: true, item_count: 1 });
   vi.mocked(native.saveReport).mockResolvedValue(true);
   vi.mocked(native.cancelReport).mockResolvedValue(undefined);
+  // pointerInMenu returns true by default so hover tracking does not close menu.
+  vi.mocked(native.pointerInMenu).mockResolvedValue(true);
 });
 afterEach(cleanup);
 
 async function startAndOpenMenu() {
   render(<App />);
-  // Wait for listenerReady and ready, then open menu via widget toggle.
-  await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+  await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
   await waitFor(() =>
     expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
       expect.objectContaining({ ready: true }),
     ),
   );
-  fireToggle();
+  fireOpen(); // hover open
   fireEvent.click(
     await screen.findByRole("button", { name: /iniciar relatório/i }),
   );
@@ -79,7 +82,7 @@ async function startAndOpenMenu() {
     ).toBeNull(),
   );
   // Open menu again (now active report).
-  fireToggle();
+  fireOpen();
 }
 
 describe("widget capture", () => {
@@ -118,12 +121,12 @@ describe("widget capture", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Permissão de captura negada");
     expect(native.addItem).not.toHaveBeenCalled();
-    // Dismiss notice and verify Print is available via toggle
+    // Dismiss notice and verify Print is available via open
     fireEvent.click(
       screen.getByRole("button", { name: "Dispensar notificação" }),
     );
     await waitFor(() => expect(native.hidePanel).toHaveBeenCalled());
-    fireToggle();
+    fireOpen();
     expect(await screen.findByRole("button", { name: "Print" })).toBeTruthy();
   });
 
@@ -147,7 +150,6 @@ describe("widget capture", () => {
     await startAndOpenMenu();
     fireEvent.click(await screen.findByRole("button", { name: "Print" }));
     await waitFor(() => expect(native.captureScreenshot).toHaveBeenCalled());
-    // Buttons are disabled while capturing — a second click must not trigger another invoke
     const printBtn = screen.queryByRole("button", { name: "Print" });
     if (printBtn) fireEvent.click(printBtn);
     resolve!("cropped");
@@ -164,7 +166,6 @@ describe("panel show/hide", () => {
     render(<App />);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("store failed");
-    // Retry initialisation succeeds
     vi.mocked(native.getReportState).mockResolvedValue({
       active: false,
       item_count: 0,
@@ -179,7 +180,7 @@ describe("panel show/hide", () => {
 
   it("hover does not open the menu or call showPanel", async () => {
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     vi.mocked(native.showPanel).mockClear();
     // mouseEnter on the panel-root should not trigger any action
     const panel = document.querySelector(".panel-root");
@@ -225,20 +226,27 @@ describe("panel show/hide", () => {
 });
 
 describe("widget visual states", () => {
-  it("panel menu expands when toggle fires", async () => {
+  it("panel menu expands when open fires", async () => {
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     expect(
       await screen.findByRole("button", { name: "Iniciar relatório" }),
     ).toBeTruthy();
-    // Second toggle closes menu
-    fireToggle();
+    // Second hover open while menu is open — no-op, menu stays.
+    fireOpen(false);
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Iniciar relatório" }),
+      ).not.toBeNull(),
+    );
+    // Esc closes menu.
+    fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() =>
       expect(
         screen.queryByRole("button", { name: "Iniciar relatório" }),
@@ -251,13 +259,13 @@ describe("widget visual states", () => {
       "Não foi possível iniciar",
     );
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     fireEvent.click(
       await screen.findByRole("button", { name: "Iniciar relatório" }),
     );
@@ -275,13 +283,13 @@ describe("active menu actions", () => {
       item_count: 0,
     });
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     await screen.findByRole("button", { name: "Print" });
     expect(screen.getByRole("button", { name: "Escrever" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Finalizar" })).toBeTruthy();
@@ -315,7 +323,6 @@ describe("active menu actions", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
     expect(native.addItem).not.toHaveBeenCalled();
-    // Report still active — listener ready, can toggle again
     await waitFor(() => expect(native.hidePanel).toHaveBeenCalled());
   });
 
@@ -352,7 +359,6 @@ describe("active menu actions", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Disco cheio");
     expect(screen.getByLabelText<HTMLInputElement>("Título").value).toBe("Bug");
-    // Retry succeeds
     vi.mocked(native.addItem).mockResolvedValueOnce({
       active: true,
       item_count: 1,
@@ -391,7 +397,7 @@ describe("active menu actions", () => {
     expect(img.getAttribute("src")).toBe("data:image/png;base64,cropped");
   });
 
-  it("concurrent toggle during showPanel does not produce two showPanel calls", async () => {
+  it("concurrent open during showPanel does not produce two showPanel calls", async () => {
     let resolvePanel!: () => void;
     vi.mocked(native.showPanel).mockImplementationOnce(
       () =>
@@ -400,19 +406,105 @@ describe("active menu actions", () => {
         }),
     );
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    // First toggle starts panel show
-    fireToggle();
-    // Second toggle while busy — lock guard prevents it
-    fireToggle();
+    // First open starts panel show
+    fireOpen();
+    // Second open while busy — lock guard prevents it
+    fireOpen();
     resolvePanel();
     await screen.findByRole("button", { name: "Iniciar relatório" });
     expect(native.showPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it("open while menu already open (hover) does nothing", async () => {
+    render(<App />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
+    await waitFor(() =>
+      expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
+        expect.objectContaining({ ready: true }),
+      ),
+    );
+    fireOpen(); // open menu
+    await screen.findByRole("button", { name: "Iniciar relatório" });
+    vi.mocked(native.showPanel).mockClear();
+    // Hover open again while menu is already open — should be no-op
+    fireOpen(false);
+    await waitFor(() => expect(native.showPanel).not.toHaveBeenCalled());
+    // Menu should still be visible
+    expect(
+      screen.queryByRole("button", { name: "Iniciar relatório" }),
+    ).not.toBeNull();
+  });
+
+  it("open with focus=true while menu open calls showPanel to focus", async () => {
+    render(<App />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
+    await waitFor(() =>
+      expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
+        expect.objectContaining({ ready: true }),
+      ),
+    );
+    fireOpen(false); // hover open (no focus)
+    await screen.findByRole("button", { name: "Iniciar relatório" });
+    vi.mocked(native.showPanel).mockClear();
+    // Click open while menu already open — should request focus via showPanel
+    fireOpen(true);
+    await waitFor(() =>
+      expect(native.showPanel).toHaveBeenCalledWith("idle_menu", true),
+    );
+  });
+
+  it("open during capture (capturing view) is ignored", async () => {
+    let resolveCapture!: (v: string | null) => void;
+    vi.mocked(native.captureScreenshot).mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolveCapture = r;
+        }),
+    );
+    vi.mocked(native.getReportState).mockResolvedValue({
+      active: true,
+      item_count: 0,
+    });
+    render(<App />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
+    await waitFor(() =>
+      expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
+        expect.objectContaining({ ready: true }),
+      ),
+    );
+    fireOpen(); // open menu
+    fireEvent.click(await screen.findByRole("button", { name: "Print" }));
+    await waitFor(() => expect(native.captureScreenshot).toHaveBeenCalled());
+    vi.mocked(native.showPanel).mockClear();
+    // Open while capturing — must be ignored
+    fireOpen(false);
+    expect(native.showPanel).not.toHaveBeenCalled();
+    resolveCapture(null);
+    await waitFor(() => expect(native.hidePanel).toHaveBeenCalled());
+  });
+
+  it("hover tracking pointerInMenu error is recoverable — menu stays open", async () => {
+    vi.mocked(native.pointerInMenu).mockRejectedValue(new Error("IPC error"));
+    render(<App />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
+    await waitFor(() =>
+      expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
+        expect.objectContaining({ ready: true }),
+      ),
+    );
+    fireOpen();
+    await screen.findByRole("button", { name: "Iniciar relatório" });
+    // Even with IPC errors, menu should not close immediately
+    await new Promise((r) => setTimeout(r, 100));
+    expect(
+      screen.queryByRole("button", { name: "Iniciar relatório" }),
+    ).not.toBeNull();
   });
 });
 
@@ -424,17 +516,17 @@ describe("finalize flow", () => {
       item_count: 2,
     });
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     fireEvent.click(await screen.findByRole("button", { name: "Finalizar" }));
     await waitFor(() => expect(native.hidePanel).toHaveBeenCalled());
-    // Report still active — toggle opens active menu
-    fireToggle();
+    // Report still active — open gives active menu
+    fireOpen();
     expect(
       await screen.findByRole("button", { name: "Finalizar" }),
     ).toBeTruthy();
@@ -447,22 +539,21 @@ describe("finalize flow", () => {
       item_count: 1,
     });
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     fireEvent.click(await screen.findByRole("button", { name: "Finalizar" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Disco cheio");
-    // Dismiss and verify report still active
     fireEvent.click(
       screen.getByRole("button", { name: "Dispensar notificação" }),
     );
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    fireToggle();
+    fireOpen();
     expect(
       await screen.findByRole("button", { name: "Finalizar" }),
     ).toBeTruthy();
@@ -475,23 +566,22 @@ describe("finalize flow", () => {
       item_count: 1,
     });
     render(<App />);
-    await waitFor(() => expect(listenerMap.has("fq:widget-toggle")).toBe(true));
+    await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
     await waitFor(() =>
       expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
         expect.objectContaining({ ready: true }),
       ),
     );
-    fireToggle();
+    fireOpen();
     fireEvent.click(await screen.findByRole("button", { name: "Finalizar" }));
     const status = await screen.findByRole("status");
     expect(status.textContent).toContain("Relatório ZIP salvo");
     expect(native.saveReport).toHaveBeenCalledTimes(1);
-    // After dismiss FAB shows idle menu (no Finalizar)
     fireEvent.click(
       screen.getByRole("button", { name: "Dispensar notificação" }),
     );
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
-    fireToggle();
+    fireOpen();
     expect(
       await screen.findByRole("button", { name: "Iniciar relatório" }),
     ).toBeTruthy();
@@ -518,15 +608,13 @@ describe("finalize flow", () => {
         item_count: 1,
       });
       render(<App />);
-      await waitFor(() =>
-        expect(listenerMap.has("fq:widget-toggle")).toBe(true),
-      );
+      await waitFor(() => expect(listenerMap.has("fq:widget-open")).toBe(true));
       await waitFor(() =>
         expect(vi.mocked(native.publishWidget)).toHaveBeenCalledWith(
           expect.objectContaining({ ready: true }),
         ),
       );
-      fireToggle();
+      fireOpen();
       fireEvent.click(await screen.findByRole("button", { name: "Finalizar" }));
       await screen.findByRole("status");
       expect(dismissCallback).not.toBeNull();

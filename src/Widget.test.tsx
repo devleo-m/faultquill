@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 vi.mock("./native", () => ({
   widgetSnapshot: vi.fn(),
-  widgetToggle: vi.fn(),
+  widgetOpen: vi.fn(),
 }));
 
 function emitState(snapshot: native.WidgetSnapshot) {
@@ -40,7 +40,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   listenerMap.clear();
   vi.mocked(native.widgetSnapshot).mockResolvedValue(base);
-  vi.mocked(native.widgetToggle).mockResolvedValue(undefined);
+  vi.mocked(native.widgetOpen).mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -124,7 +124,7 @@ describe("Widget snapshot and state", () => {
 });
 
 describe("Widget click behaviour", () => {
-  it("click calls widgetToggle only", async () => {
+  it("click calls widgetOpen(true)", async () => {
     render(<Widget />);
     await waitFor(() =>
       expect(
@@ -133,10 +133,10 @@ describe("Widget click behaviour", () => {
       ).toBe(false),
     );
     fireEvent.click(screen.getByRole("button", { name: "FaultQuill" }));
-    expect(native.widgetToggle).toHaveBeenCalledOnce();
+    expect(native.widgetOpen).toHaveBeenCalledWith(true);
   });
 
-  it("disabled during busy — click does not call widgetToggle", async () => {
+  it("disabled during busy — click does not call widgetOpen", async () => {
     vi.mocked(native.widgetSnapshot).mockResolvedValue({
       ...base,
       busy: true,
@@ -148,7 +148,7 @@ describe("Widget click behaviour", () => {
     });
     expect(btn.disabled).toBe(true);
     fireEvent.click(btn);
-    expect(native.widgetToggle).not.toHaveBeenCalled();
+    expect(native.widgetOpen).not.toHaveBeenCalled();
   });
 
   it("disabled when not ready", async () => {
@@ -165,6 +165,87 @@ describe("Widget click behaviour", () => {
   });
 });
 
+describe("Widget hover behaviour", () => {
+  it("mouse pointerEnter calls widgetOpen(false) once", async () => {
+    render(<Widget />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "FaultQuill" })
+          .disabled,
+      ).toBe(false),
+    );
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    expect(native.widgetOpen).toHaveBeenCalledWith(false);
+    expect(native.widgetOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("second pointerEnter without leave does not reopen", async () => {
+    render(<Widget />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "FaultQuill" })
+          .disabled,
+      ).toBe(false),
+    );
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    expect(native.widgetOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("pointerLeave re-arms hover", async () => {
+    render(<Widget />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "FaultQuill" })
+          .disabled,
+      ).toBe(false),
+    );
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    fireEvent.pointerLeave(btn);
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    expect(native.widgetOpen).toHaveBeenCalledTimes(2);
+    expect(native.widgetOpen).toHaveBeenNthCalledWith(1, false);
+    expect(native.widgetOpen).toHaveBeenNthCalledWith(2, false);
+  });
+
+  it("touch pointerEnter does not call widgetOpen", async () => {
+    render(<Widget />);
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "FaultQuill" })
+          .disabled,
+      ).toBe(false),
+    );
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "touch" });
+    expect(native.widgetOpen).not.toHaveBeenCalled();
+  });
+
+  it("busy blocks hover", async () => {
+    vi.mocked(native.widgetSnapshot).mockResolvedValue({ ...base, busy: true });
+    render(<Widget />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-state")).toBe(true));
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    expect(native.widgetOpen).not.toHaveBeenCalled();
+  });
+
+  it("not-ready blocks hover", async () => {
+    vi.mocked(native.widgetSnapshot).mockResolvedValue({
+      ...base,
+      ready: false,
+    });
+    render(<Widget />);
+    await waitFor(() => expect(listenerMap.has("fq:widget-state")).toBe(true));
+    const btn = screen.getByRole("button", { name: "FaultQuill" });
+    fireEvent.pointerEnter(btn, { pointerType: "mouse" });
+    expect(native.widgetOpen).not.toHaveBeenCalled();
+  });
+});
+
 describe("Widget lifecycle", () => {
   it("removes listener on unmount", async () => {
     const { unmount } = render(<Widget />);
@@ -177,7 +258,6 @@ describe("Widget lifecycle", () => {
     const { unmount } = render(<Widget />);
     await waitFor(() => expect(listenerMap.has("fq:widget-state")).toBe(true));
     unmount();
-    // Emitting after unmount should not throw or update
     expect(() =>
       emitState({ ...base, revision: 10, busy: true }),
     ).not.toThrow();

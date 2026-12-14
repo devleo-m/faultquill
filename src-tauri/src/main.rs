@@ -1,5 +1,7 @@
 mod anchor;
+mod autostart;
 mod capture;
+mod hover;
 mod report;
 mod shell;
 mod store;
@@ -95,11 +97,9 @@ async fn capture_screenshot(
     )>;
 
     // Phase 1: Acquire visibility guard, verify state, capture frame.
-    // All blocking native calls happen here so we do not block the async runtime.
     let (rx, cancel_tx, visibility) = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
         move || -> CaptureResult {
-            // Begin hides panel + widget; dropping the guard restores the widget.
             let visibility = shell::CaptureVisibility::begin(&app)?;
 
             let control = app.state::<CaptureControl>();
@@ -119,11 +119,11 @@ async fn capture_screenshot(
             std::thread::sleep(std::time::Duration::from_millis(350));
             let frame = match capture::Frame::capture_primary() {
                 Ok(f) => f,
-                Err(e) => return Err(e), // visibility dropped → widget restored
+                Err(e) => return Err(e),
             };
             let preview = match frame.preview() {
                 Ok(p) => p,
-                Err(e) => return Err(e), // visibility dropped → widget restored
+                Err(e) => return Err(e),
             };
             let (tx, rx) = std::sync::mpsc::sync_channel::<Option<String>>(1);
             let cancel_tx = tx.clone();
@@ -153,7 +153,6 @@ async fn capture_screenshot(
                 .try_lock()
                 .map(|mut s| *s = None)
                 .ok();
-            // visibility dropped → widget restored
             return Err("Não foi possível obter informações do monitor principal".into());
         }
     };
@@ -180,12 +179,10 @@ async fn capture_screenshot(
                 .try_lock()
                 .map(|mut s| *s = None)
                 .ok();
-            // visibility dropped → widget restored
             return Err(format!("Não foi possível criar o capturador: {e}"));
         }
     };
 
-    // Cancel the operation if the overlay is destroyed externally (Alt+F4, WM close).
     overlay.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let _ = cancel_tx.try_send(None);
@@ -193,9 +190,7 @@ async fn capture_screenshot(
     });
 
     if let Err(e) = overlay.show() {
-        // Close the created window even if mapping failed.
         let destroy = overlay.destroy();
-        // Keep state consistent; always attempt all cleanup operations.
         let clear = app
             .state::<CaptureControl>()
             .lock()
@@ -207,7 +202,6 @@ async fn capture_screenshot(
         if let Err(err) = clear {
             eprintln!("FaultQuill capture cleanup: {err}");
         }
-        // visibility dropped → widget restored
         return Err(format!("Não foi possível exibir o capturador: {e}"));
     }
 
@@ -215,7 +209,6 @@ async fn capture_screenshot(
     let received = tauri::async_runtime::spawn_blocking(move || rx.recv()).await;
 
     // Phase 4: Destroy overlay, clear capture state, then drop visibility guard.
-    // A window already destroyed by the WM is an ordinary cancellation path.
     if app.get_webview_window("capture-overlay").is_some() {
         if let Err(e) = overlay.destroy() {
             eprintln!("FaultQuill overlay cleanup: {e}");
@@ -228,7 +221,7 @@ async fn capture_screenshot(
             .map(|mut slot| *slot = None)
             .map_err(|_| "Não foi possível limpar o estado da captura".to_string())
     };
-    // Widget is restored here; panel stays hidden — React shows form/notice as needed.
+    // Widget is restored asynchronously by CaptureVisibility::drop.
     drop(visibility);
     clear_result?;
     match received {
@@ -238,8 +231,6 @@ async fn capture_screenshot(
     }
 }
 
-/// Called by capture-overlay. Returns the preview of the active capture.
-/// Safe to call multiple times; does not alter the frame.
 #[tauri::command]
 async fn get_capture_preview(
     app: tauri::AppHandle,
@@ -258,9 +249,6 @@ async fn get_capture_preview(
     .map_err(|_| "Falha ao obter preview da captura".to_string())?
 }
 
-/// Called by capture-overlay. Crops and annotates the frame, then delivers
-/// the result to capture_screenshot via the one-shot channel.
-/// On geometry failure returns an error without closing the overlay.
 #[tauri::command]
 async fn finish_capture(
     app: tauri::AppHandle,
@@ -285,7 +273,6 @@ async fn finish_capture(
     .map_err(|_| "Falha ao finalizar a captura".to_string())?
 }
 
-/// Called by capture-overlay. Discards the frame and signals cancellation.
 #[tauri::command]
 async fn discard_capture(app: tauri::AppHandle, window: tauri::WebviewWindow) -> CommandResult<()> {
     if window.label() != "capture-overlay" {
@@ -389,7 +376,6 @@ fn configure_window_backend() {
     let has_x11 = std::env::var_os("DISPLAY").is_some_and(|display| !display.is_empty());
     if session.eq_ignore_ascii_case("wayland") && has_x11 {
         // Force X11/XWayland so GTK honours set_position on this Ubuntu/GNOME session.
-        // Executed once at startup, before GTK/Tauri initialisation.
         // XDG_SESSION_TYPE and WAYLAND_DISPLAY are intentionally preserved so XCap
         // can still capture Wayland windows.
         std::env::set_var("GDK_BACKEND", "x11");
@@ -401,7 +387,20 @@ fn main() {
     configure_window_backend();
 
     tauri::Builder::default()
+        // Single-instance must be first to intercept second-process attempts.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Err(e) = shell::recover_existing_instance(&app) {
+                    eprintln!("FaultQuill: recuperação de instância: {e}");
+                }
+            });
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let s = store::Store::open(&data_dir).map_err(std::io::Error::other)?;
@@ -411,7 +410,6 @@ fn main() {
             app.manage(shell::Shell::default());
 
             // Prevent external close requests on main and widget windows.
-            // Explicit exit goes through quit_shell; the widget is never closeable.
             for label in ["main", "widget"] {
                 if let Some(win) = app.get_webview_window(label) {
                     win.on_window_event(|event| {
@@ -423,6 +421,11 @@ fn main() {
             }
 
             shell::start_reconciler(app.handle().clone());
+
+            if let Err(e) = autostart::register_once(app.handle(), &data_dir) {
+                eprintln!("FaultQuill: autostart: {e}");
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -437,9 +440,10 @@ fn main() {
             save_report,
             shell::widget_snapshot,
             shell::publish_widget,
-            shell::widget_toggle,
+            shell::widget_open,
             shell::show_panel,
             shell::hide_panel,
+            shell::pointer_in_menu,
             shell::quit_shell,
         ])
         .run(tauri::generate_context!())

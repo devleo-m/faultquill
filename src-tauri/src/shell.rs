@@ -46,9 +46,6 @@ impl PanelKind {
             Self::Error => (276, 200),
         }
     }
-    fn wants_focus(self) -> bool {
-        matches!(self, Self::IdleMenu | Self::ActiveMenu | Self::Form)
-    }
 }
 
 #[derive(Default)]
@@ -88,9 +85,24 @@ fn differs(a: i32, b: i32) -> bool {
     (i64::from(a) - i64::from(b)).abs() > 1
 }
 
-// Called only while Shell mutex is held, by a background worker. Never call
-// from GTK event callbacks that would re-enter the mutex.
-fn geometry(app: &AppHandle, kind: Option<PanelKind>) -> Result<()> {
+fn record_failure(errors: &mut Vec<String>, name: &str, result: Result<()>) {
+    if let Err(error) = result {
+        errors.push(format!("{name}: {error}"));
+    }
+}
+
+struct WidgetGeometry {
+    target: tauri::PhysicalPosition<i32>,
+    ws: u32,
+    scale: f64,
+    origin: (i32, i32),
+    monitor_size: (u32, u32),
+}
+
+// Positions the widget and returns geometry data needed for panel positioning.
+// Called only while Shell mutex is held or from a background worker; never from
+// a GTK event callback that would re-enter the mutex.
+fn geometry_widget(app: &AppHandle) -> Result<WidgetGeometry> {
     let widget = get(app, WIDGET)?;
     let monitor = native(widget.primary_monitor())?
         .or_else(|| widget.current_monitor().ok().flatten())
@@ -113,28 +125,66 @@ fn geometry(app: &AppHandle, kind: Option<PanelKind>) -> Result<()> {
     if differs(actual.x, target.x) || differs(actual.y, target.y) {
         native(widget.set_position(target))?;
     }
-    if let Some(kind) = kind {
-        let panel = get(app, PANEL)?;
-        let (w, h) = kind.size();
-        let pw = physical(w, scale)?;
-        let ph = physical(h, scale)?;
-        let point = anchor::panel_position(
-            (origin.x, origin.y),
-            (size.width, size.height),
-            (target.x, target.y, ws, ws),
-            (pw, ph),
-            scale,
-        )?;
-        let actual = native(panel.outer_size())?;
-        if actual.width != pw || actual.height != ph {
-            native(panel.set_size(PhysicalSize::new(pw, ph)))?;
-        }
-        let actual = native(panel.outer_position())?;
-        if differs(actual.x, point.x) || differs(actual.y, point.y) {
-            native(panel.set_position(point))?;
-        }
+    Ok(WidgetGeometry {
+        target,
+        ws,
+        scale,
+        origin: (origin.x, origin.y),
+        monitor_size: (size.width, size.height),
+    })
+}
+
+// Positions the panel using stable widget geometry. Does not move or resize the widget.
+fn geometry_panel(app: &AppHandle, kind: PanelKind, wg: &WidgetGeometry) -> Result<()> {
+    let panel = get(app, PANEL)?;
+    let (w, h) = kind.size();
+    let pw = physical(w, wg.scale)?;
+    let ph = physical(h, wg.scale)?;
+    let point = anchor::panel_position(
+        wg.origin,
+        wg.monitor_size,
+        (wg.target.x, wg.target.y, wg.ws, wg.ws),
+        (pw, ph),
+        wg.scale,
+    )?;
+    let actual = native(panel.outer_size())?;
+    if actual.width != pw || actual.height != ph {
+        native(panel.set_size(PhysicalSize::new(pw, ph)))?;
+    }
+    let actual = native(panel.outer_position())?;
+    if differs(actual.x, point.x) || differs(actual.y, point.y) {
+        native(panel.set_position(point))?;
     }
     Ok(())
+}
+
+fn recover_widget_visibility(widget: &WebviewWindow) -> Result<()> {
+    let mut errors = Vec::new();
+    let minimized = native(widget.is_minimized());
+    match minimized {
+        Ok(true) => record_failure(&mut errors, "unminimize", native(widget.unminimize())),
+        Ok(false) => {}
+        Err(e) => errors.push(e),
+    }
+    match native(widget.is_visible()) {
+        Ok(true) => {}
+        Ok(false) => record_failure(&mut errors, "show", native(widget.show())),
+        Err(e) => errors.push(e),
+    }
+    match native(widget.is_always_on_top()) {
+        Ok(true) => {}
+        Ok(false) => record_failure(
+            &mut errors,
+            "always_on_top",
+            native(widget.set_always_on_top(true)),
+        ),
+        Err(e) => errors.push(e),
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 async fn worker<T: Send + 'static>(job: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
@@ -169,7 +219,7 @@ pub async fn publish_widget(app: AppHandle, window: WebviewWindow, status: Statu
             menu_open: status.menu_open,
         };
         if !s.started && !s.capture && !s.exiting {
-            geometry(&app, None)?;
+            geometry_widget(&app)?;
             let widget = get(&app, WIDGET)?;
             native(widget.set_always_on_top(true))?;
             native(widget.set_visible_on_all_workspaces(true))?;
@@ -182,7 +232,7 @@ pub async fn publish_widget(app: AppHandle, window: WebviewWindow, status: Statu
 }
 
 #[tauri::command]
-pub async fn widget_toggle(app: AppHandle, window: WebviewWindow) -> Result<()> {
+pub async fn widget_open(app: AppHandle, window: WebviewWindow, focus: bool) -> Result<()> {
     caller(&window, WIDGET)?;
     worker(move || {
         let shell = app.state::<Shell>();
@@ -190,13 +240,18 @@ pub async fn widget_toggle(app: AppHandle, window: WebviewWindow) -> Result<()> 
         if !s.started || !s.status.ready || s.status.busy || s.capture || s.exiting {
             return Ok(());
         }
-        native(app.emit_to(PANEL, "fq:widget-toggle", ()))
+        native(app.emit_to(PANEL, "fq:widget-open", focus))
     })
     .await
 }
 
 #[tauri::command]
-pub async fn show_panel(app: AppHandle, window: WebviewWindow, kind: PanelKind) -> Result<()> {
+pub async fn show_panel(
+    app: AppHandle,
+    window: WebviewWindow,
+    kind: PanelKind,
+    focus: bool,
+) -> Result<()> {
     caller(&window, PANEL)?;
     worker(move || {
         let shell = app.state::<Shell>();
@@ -204,10 +259,11 @@ pub async fn show_panel(app: AppHandle, window: WebviewWindow, kind: PanelKind) 
         if s.capture || s.exiting {
             return Err("Painel indisponível durante captura/saída".into());
         }
-        geometry(&app, Some(kind))?;
+        let wg = geometry_widget(&app)?;
+        geometry_panel(&app, kind, &wg)?;
         native(window.show())?;
         s.panel = Some(kind);
-        if kind.wants_focus() {
+        if focus {
             native(window.set_focus())?;
         }
         Ok(())
@@ -224,6 +280,40 @@ pub async fn hide_panel(app: AppHandle, window: WebviewWindow) -> Result<()> {
         native(window.hide())?;
         s.panel = None;
         Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pointer_in_menu(app: AppHandle, window: WebviewWindow) -> Result<bool> {
+    caller(&window, PANEL)?;
+    worker(move || {
+        let shell = app.state::<Shell>();
+        let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
+        if s.capture
+            || s.exiting
+            || !matches!(s.panel, Some(PanelKind::IdleMenu | PanelKind::ActiveMenu))
+        {
+            return Ok(false);
+        }
+        drop(s);
+        let widget = get(&app, WIDGET)?;
+        let point = native(widget.cursor_position())?;
+        fn window_bounds(w: &WebviewWindow) -> Result<crate::hover::Bounds> {
+            let pos = native(w.outer_position())?;
+            let size = native(w.outer_size())?;
+            Ok(crate::hover::Bounds {
+                x: f64::from(pos.x),
+                y: f64::from(pos.y),
+                width: f64::from(size.width),
+                height: f64::from(size.height),
+            })
+        }
+        Ok(crate::hover::contains_menu_region(
+            window_bounds(&widget)?,
+            window_bounds(&window)?,
+            (point.x, point.y),
+        ))
     })
     .await
 }
@@ -249,7 +339,6 @@ impl CaptureVisibility {
             native(get(app, PANEL)?.hide())?;
             native(get(app, WIDGET)?.hide())
         })();
-        // Release lock before returning Err; Drop will restore on early exit.
         drop(s);
         result?;
         Ok(guard)
@@ -258,30 +347,42 @@ impl CaptureVisibility {
 
 impl Drop for CaptureVisibility {
     fn drop(&mut self) {
-        // Release the lock before native calls to avoid holding it during GTK dispatch.
-        // E0597 workaround: use `let x = match ...; x` so the temporary PoisonError
-        // is dropped at the semicolon before `shell` goes out of scope.
-        let should_restore = {
-            let shell = self.app.state::<Shell>();
-            let x = match shell.0.lock() {
-                Ok(mut s) => {
-                    s.capture = false;
-                    !s.exiting
-                }
-                Err(_) => return,
-            };
-            x
-        }; // lock guard, shell borrow, and temporary all dropped here
-        if should_restore {
-            // Panel stays hidden; React explicitly opens form/notice as appropriate.
-            let result = (|| {
-                geometry(&self.app, None)?;
-                native(get(&self.app, WIDGET)?.show())
-            })();
-            if let Err(e) = result {
-                eprintln!("FaultQuill: restaurar widget: {e}");
-            }
+        let app = self.app.clone();
+        // Spawn to serialize restoration after the capture completes without
+        // holding the mutex during GTK calls, and to re-verify state.
+        tauri::async_runtime::spawn_blocking(move || restore_after_capture(&app));
+    }
+}
+
+fn restore_after_capture(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    // Phase 1: set capture=false and check exiting.
+    let should_restore = match shell.0.lock() {
+        Ok(mut s) => {
+            s.capture = false;
+            !s.exiting
         }
+        Err(_) => return,
+    };
+    if !should_restore {
+        return;
+    }
+    // Phase 2: re-verify under lock before native calls.
+    // A new capture begun between phase 1 and here will have set capture=true.
+    match shell.0.lock() {
+        Ok(s) if s.capture || s.exiting => return,
+        Err(_) => return,
+        Ok(_) => {}
+    }
+    // Phase 3: restore widget. Panel stays hidden; React opens form/notice as needed.
+    let result: Result<()> = (|| {
+        geometry_widget(app)?;
+        let widget = get(app, WIDGET)?;
+        recover_widget_visibility(&widget)?;
+        native(widget.set_visible_on_all_workspaces(true))
+    })();
+    if let Err(e) = result {
+        eprintln!("FaultQuill: restaurar widget: {e}");
     }
 }
 
@@ -303,6 +404,44 @@ pub async fn quit_shell(app: AppHandle, window: WebviewWindow) -> Result<()> {
     .await
 }
 
+/// Called by the single-instance plugin callback when a second process starts.
+/// Recovers widget visibility so the existing instance is visible to the user.
+/// Must not panic; uses try_state to guard against early callback before setup.
+pub fn recover_existing_instance(app: &AppHandle) -> Result<()> {
+    let shell = match app.try_state::<Shell>() {
+        Some(s) => s,
+        None => return Ok(()),
+    };
+    let (started, capture, exiting) = {
+        let s = shell.0.lock().map_err(|_| "Shell bloqueado")?;
+        (s.started, s.capture, s.exiting)
+    };
+    if !started || capture || exiting {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    if let Err(e) = geometry_widget(app) {
+        errors.push(format!("geometry_widget: {e}"));
+    }
+    if let Some(widget) = app.get_webview_window(WIDGET) {
+        record_failure(
+            &mut errors,
+            "visibility",
+            recover_widget_visibility(&widget),
+        );
+        record_failure(
+            &mut errors,
+            "workspaces",
+            native(widget.set_visible_on_all_workspaces(true)),
+        );
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
 pub fn start_reconciler(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last_error: Option<String> = None;
@@ -319,20 +458,40 @@ pub fn start_reconciler(app: AppHandle) {
                 continue;
             }
             let panel = s.panel;
-            let result = (|| {
-                let widget = get(&app, WIDGET)?;
-                geometry(&app, panel)?;
-                if !native(widget.is_visible())? {
-                    native(widget.show())?;
+            // Hold the lock during geometry/native calls to serialize with
+            // other shell operations (same pattern as the original reconciler).
+            let result: Result<()> = reconcile_tick(&app, panel);
+            fn reconcile_tick(app: &AppHandle, panel: Option<PanelKind>) -> Result<()> {
+                let mut errors = Vec::new();
+                let wg = geometry_widget(app);
+                if let Err(ref e) = wg {
+                    errors.push(format!("geometry_widget: {e}"));
                 }
-                if native(widget.is_minimized())? {
-                    native(widget.unminimize())?;
+                if let Some(widget) = app.get_webview_window(WIDGET) {
+                    record_failure(
+                        &mut errors,
+                        "visibility",
+                        recover_widget_visibility(&widget),
+                    );
+                    record_failure(
+                        &mut errors,
+                        "workspaces",
+                        native(widget.set_visible_on_all_workspaces(true)),
+                    );
                 }
-                if !native(widget.is_always_on_top())? {
-                    native(widget.set_always_on_top(true))?;
+                if let (Ok(wg), Some(kind)) = (wg, panel) {
+                    record_failure(
+                        &mut errors,
+                        "geometry_panel",
+                        geometry_panel(app, kind, &wg),
+                    );
                 }
-                Ok::<(), String>(())
-            })();
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errors.join("; "))
+                }
+            }
             match result {
                 Ok(()) => last_error = None,
                 Err(e) if last_error.as_ref() != Some(&e) => {
