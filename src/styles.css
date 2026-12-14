@@ -101,26 +101,41 @@ textarea:focus-visible {
   user-select: none;
 }
 
-.widget {
+/* Widget window: button fills its own 48×48 native window. */
+.fixed-widget {
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
-  gap: var(--space-1);
-  /* Right padding is zero: native MARGIN=16 provides the full 16 logical-px gap. */
-  padding: var(--space-2) 0 var(--space-2) var(--space-2);
-  pointer-events: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
 }
 
-.menu-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  pointer-events: auto;
-  flex: 0 0 auto;
+.fixed-widget .fab {
+  width: 48px;
+  height: 48px;
+  box-shadow: none;
+}
+
+/* Panel window: menu/notice centered; sized by shell::geometry. */
+.panel-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.panel-root .menu {
+  width: 100%;
+  max-width: 184px;
+}
+
+.panel-root .fq-notice {
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .fab {

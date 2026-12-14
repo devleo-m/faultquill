@@ -14,19 +14,40 @@
     "windows": [
       {
         "label": "main",
-        "title": "FaultQuill",
-        "width": 76,
-        "height": 76,
+        "title": "FaultQuill — Painel",
+        "width": 324,
+        "height": 460,
+        "visible": false,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "resizable": false,
         "skipTaskbar": true,
-        "shadow": false
+        "shadow": false,
+        "minimizable": false,
+        "maximizable": false
+      },
+      {
+        "label": "widget",
+        "title": "FaultQuill",
+        "width": 48,
+        "height": 48,
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "visibleOnAllWorkspaces": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "minimizable": false,
+        "maximizable": false
       }
     ],
     "security": {
-      "capabilities": ["main-window", "capture-overlay"],
+      "capabilities": ["main-window", "capture-overlay", "widget-window"],
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
