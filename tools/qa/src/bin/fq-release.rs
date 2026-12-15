@@ -218,7 +218,8 @@ fn check_acceptance(record: &str, version: &str) -> Result<()> {
         let value = values[0].trim();
         require(
             !value.is_empty()
-                && !matches!(value, "PENDING" | "NOT TESTED" | "NOT MEASURED" | "TBD"),
+                && (key == "Status"
+                    || !matches!(value, "PENDING" | "NOT TESTED" | "NOT MEASURED" | "TBD")),
             &format!("missing acceptance evidence: {key}"),
         )?;
         Ok(value.to_owned())
@@ -226,7 +227,7 @@ fn check_acceptance(record: &str, version: &str) -> Result<()> {
     require(field("Version")? == version, "acceptance version mismatch")?;
     require(
         field("Status")? == "APPROVED",
-        "maintainer has not approved",
+        "release not approved: docs/RELEASE-ACCEPTANCE.md must record Status: APPROVED after the evidence and checklist are complete",
     )?;
     for key in [
         "Maintainer",
@@ -555,7 +556,11 @@ mod tests {
         }
         assert!(check_acceptance(&record, "0.1.0").is_ok());
         assert!(check_acceptance(&record, "0.1.1").is_err());
-        assert!(check_acceptance(&record.replace("APPROVED", "PENDING"), "0.1.0").is_err());
+        let pending = check_acceptance(&record.replace("APPROVED", "PENDING"), "0.1.0")
+            .unwrap_err()
+            .to_string();
+        assert!(pending.contains("release not approved"));
+        assert!(pending.contains("docs/RELEASE-ACCEPTANCE.md"));
         assert!(check_acceptance(&record.replacen("- [x]", "- [ ]", 1), "0.1.0").is_err());
         assert!(check_acceptance(
             &record.replace(

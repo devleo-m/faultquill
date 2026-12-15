@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+case "${1:-}" in
+    configure)
+        printf '%s\n' \
+            '' \
+            '  :) Thanks for installing FaultQuill!' \
+            '     Developed by devleo-m.' \
+            '     Capture evidence. Document findings. Share reports.' \
+            '     Launch FaultQuill from your applications menu.' \
+            ''
+        ;;
+esac
+
+exit 0
