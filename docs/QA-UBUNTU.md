@@ -1,52 +1,58 @@
-# FQ-008 — Ubuntu acceptance and measurement
+# FaultQuill 1.0.0 — QA Ubuntu
 
-Status: **not executed on the maintainer's workstation**. Record real evidence below; do not replace missing measurements with estimates. Use synthetic data, a dedicated output directory outside the source repository, and a release build. Back up real sessions and app-data before installing. No screenshots containing sensitive information should be committed.
+O fundador informou que testou o aplicativo e confirmou seu funcionamento. Os resultados específicos do candidato de distribuição continuam pendentes de registro abaixo. Não substituir medições ausentes por estimativas. Usar dados sintéticos e diretório de saída fora do repositório; fazer backup dos dados reais antes de instalar.
 
-## Environment
+## Ambiente
 
-Record Ubuntu release (`lsb_release -ds`), architecture (`uname -m`), desktop (`XDG_CURRENT_DESKTOP`), display server (`echo "$XDG_SESSION_TYPE"`), monitor count/resolution/scaling from Settings, Flameshot version (`flameshot --version`), Rust/Node/pnpm versions, package version and SHA-256, and free disk space. Record X11 and Wayland independently; if only one is available, mark the other untested. On Wayland, screenshot permission prompts, focus and compositor behavior are desktop-dependent.
+Registrar versão Ubuntu, arquitetura, desktop, servidor de display, resoluções/escalas e quantidade de monitores, versões Rust/Node/pnpm/LibreOffice, commit e SHA-256 do instalador. Registrar X11, XWayland e Wayland puro separadamente; ambientes indisponíveis ficam NOT TESTED. Captura, foco, ancoragem, escala e sobreposição em fullscreen dependem do compositor e de permissões. Não deduzir compatibilidade universal do teste em uma máquina.
 
-## Install and shortcut
+## Instalação e fluxo atual
 
-1. Run the mandatory gates and build the `.deb` as described in the implementation guide. Inspect `dpkg-deb --info` and `dpkg-deb --contents`; confirm the package and binary names. Install with `sudo apt install ./path/to/faultquill_VERSION_ARCH.deb` (use the actual artifact path). Flameshot and xdg-utils are declared runtime dependencies. Do not use sudo to launch the application.
-2. Open FaultQuill from the application menu. Start a synthetic session. Confirm the UI reports shortcut listener available. From a terminal, run `/usr/bin/faultquill --capture` (verify with `command -v faultquill`). A zero exit only indicates the fixed request was delivered to the local socket; it does not prove a capture was saved.
-3. On Ubuntu GNOME: Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts → Add. Name: FaultQuill Capture. Command: `/usr/bin/faultquill --capture`. Suggested keys: Ctrl+Alt+Shift+F (choose a free combination). The desktop owns the binding, so it is configurable without global keyboard hooks or a new dependency. In development use the absolute path to the built binary, not `pnpm tauri dev`. Keep the running FaultQuill instance open; a closed app is not launched by the shortcut. Remove the custom shortcut manually after uninstalling.
-4. Minimize FaultQuill and use the configured shortcut with another application focused. If it is not delivered or the overlay does not appear, use the existing Capture screenshot button, record the failure, and do not claim acceptance for that compositor. No forced X11 fallback, root access, or screenshot permission bypass. On a fresh login, start FaultQuill before using the shortcut.
+Seguir [INSTALL.md](INSTALL.md), instalar o `.deb` 1.0.0 e abrir pelo menu sem sudo. Registrar PASS/FAIL/NOT TESTED e evidência para cada item:
 
-## Manual checklist (record PASS/FAIL/NOT TESTED and evidence)
+- Widget flutuante na lateral; hover abre o menu e atravessar o espaço até o painel mantém o menu aberto. Sair da região, blur e Esc fecham o menu.
+- Menu inativo: Iniciar relatório e Sair. Menu ativo: Print, Escrever e Finalizar.
+- Escrever: título/texto com acentos e quebras de linha, salvar, cancelar e preservar conteúdo ao alternar aplicativos.
+- Captura nativa Rust/XCap em navegador e aplicativo desktop: seleção, marcação vermelha, desfazer, confirmação e prévia correta. Widget ausente da imagem salva.
+- Cancelar captura com Esc/botão e fechar overlay; repetir capturas sem overlay órfão ou widget invisível.
+- Reiniciar com relatório ativo e conferir contagem e itens persistidos.
+- Finalizar abre um seletor de pasta; cancelamento mantém o relatório ativo. Testar destino com espaços e acentos.
+- Sucesso cria uma pasta com Relatorio.pdf, Relatorio.odt e Relatorio.zip; mensagem confirma os três formatos. Conferir Markdown/imagens do ZIP, ODT no Writer e PDF no leitor: mesmas observações e imagens, proporção, paginação e acentos.
+- Converter com Writer já aberto sem afetar os documentos do usuário; testar relatório vazio, texto longo e imagens altas/largas.
+- Falha de conversão/destino mantém rascunho e não apresenta sucesso parcial nem sobrescreve pasta existente. Usar ambiente de teste para simular falhas.
+- Conferir foco, escala e fullscreen no ambiente alvo sem inferir resultado em outros compositores.
+- Confirmar inicialização automática no próximo login, instalação/remoção/reinstalação e preservação dos dados.
 
-- [ ] Installed application appears in desktop menu with correct icon and launches without elevated privileges.
-- [ ] Shortcut while minimized captures a browser page; no FaultQuill window appears in the evidence.
-- [ ] Shortcut captures an independent desktop application; selection, annotations and redaction remain baked into saved PNG.
-- [ ] Two monitor / scaled display capture (or explicitly record a one-monitor setup).
-- [ ] Escape cancellation and explicit Cancel capture; no unexpected draft, previous draft remains intact. Unknown Flameshot exit is not silently treated as success. Verify daemon overlay does not survive cancellation or record limitation.
-- [ ] Repeat shortcut quickly during capture, save, editing and finalization; no parallel captures or unintended mutations.
-- [ ] Shortcut without an active session does not create a session or evidence; use manual UI to start one. Shortcut when app is closed fails without creating a second GUI.
-- [ ] Capture multiple images, inspect them from the finding form, save and continue; focus returns to the application under test where compositor permits.
-- [ ] Restart with unsaved autosaved text and images, verify reload, then save. Simulate ordinary close with failed autosave in an isolated test workspace; verify it stays open.
-- [ ] Edit/delete, finalize, reopen session, verify REPORT.md and all relative links; preserve recovery artifacts. Report destination failure does not erase canonical data.
-- [ ] Verify two instances cannot write same workspace. Close and reopen, ensuring the shortcut works after stale socket cleanup.
-- [ ] Uninstall with `sudo apt remove fault-quill` (confirm package name with `dpkg-deb -f package.deb Package`). The user-selected QA output and app-data must remain. Reinstall the same package and verify the synthetic session reopens. Do not purge or delete user directories.
+## Desempenho
 
-## Measurements
+Usar build release instalado, estabilizar por 30 segundos e identificar o PID com `pgrep -a -x faultquill`. Construir a ferramenta QA e medir em repouso sem relatório e com relatório ativo:
 
-Run the installed release app, with the UI idle for 30 seconds first. Get the PID (`pgrep -a -x faultquill`; select the long-running GUI, not a shortcut invocation). Build the QA binary first (`cargo build --manifest-path tools/qa/Cargo.toml --release --locked`) then run `tools/qa/target/release/fq-qa measure-idle PID --seconds 30 --interval 1 > /tmp/fq-idle-visible.json`. Repeat minimized and during a representative active session idle. The tool measures aggregate RSS and one-core CPU percentage for the process tree; shared pages can be double-counted and an independent Flameshot daemon is excluded. Check `all_process_sets_stable`; repeat if false. Record independent daemon consumption separately if relevant. Do not treat summed RSS as unique memory. No idle polling was added; the shortcut worker blocks in recv.
+```bash
+cargo build --manifest-path tools/qa/Cargo.toml --release --locked
+tools/qa/target/release/fq-qa measure-idle PID --seconds 30 --interval 1 > /tmp/fq-idle.json
+```
 
-For a session with up to 50 representative findings and approximately 1080p evidence, collect at least 20 comparable capture/save trials. Capture latency: from confirming the annotated capture in Flameshot to seeing the enabled finding form. Save latency: from clicking Save & stay to the committed finding count updating in the UI (the response includes the report write attempt). Verify separately, after each trial, that the report is current; record a report failure as a failed trial, not a successful latency measurement. Use the same timing method consistently. Use a high-frame-rate local recording of a synthetic screen or a monotonic timing method; if using manual stopwatch, record its uncertainty. Do not include time spent selecting or annotating the screenshot. Record rejected/failed trials separately; never silently remove them. Create a CSV outside the repo with header `capture_to_form_ms,save_to_report_ms`, one row per trial, and run `tools/qa/target/release/fq-qa summarize-latency /tmp/fq-latency.csv`. Record median and nearest-rank p95. Existing design goals: negligible idle CPU, capture-to-form and save/report p95 under 500 ms for the representative workload. These are targets, not guarantees. The existing 300 ms pre-capture compositor delay is excluded from capture-to-form timing (it precedes the user's confirmation); note it separately in total experience.
+Registrar CPU de um núcleo e RSS agregado da árvore de processos. Páginas compartilhadas podem ser contadas mais de uma vez; conferir `all_process_sets_stable` e repetir se falso. Medir conversão separadamente, identificando o custo do LibreOffice.
 
-Measure review/reload with 1, 10 and 50 findings and note time and memory. Recovery deliberately validates all canonical sessions and does not skip integrity checks to speed up startup. Only optimize that path if measured problematic; never disable validation to pass a benchmark. Compare before/after preview memory and latency using comparable evidence; there is no claimed benchmark improvement until measured.
+Coletar ao menos 20 tentativas comparáveis com até 50 itens e evidências representativas. Captura: confirmação da imagem até formulário habilitado. Salvamento: clique em Salvar até contagem atualizada. Excluir o tempo humano de marcação e registrar método/incerteza, tentativas falhas e carga. A coluna histórica `save_to_report_ms` da ferramenta representa aqui esse intervalo de salvamento do item; exportação final é medida separadamente.
 
-## Results (complete on the target workstation)
+```bash
+tools/qa/target/release/fq-qa summarize-latency /tmp/fq-latency.csv
+```
 
-| Check | Actual result | Evidence / notes |
+O CSV usa `capture_to_form_ms,save_to_report_ms`. Registrar mediana e p95. CPU ociosa desprezível e p95 abaixo de 500 ms para captura/salvamento são metas, não resultados garantidos. Registrar duração da exportação tripla e reinício com 1, 10 e 50 itens. Não modificar validações para atingir uma meta.
+
+## Evidências do candidato
+
+| Verificação | Resultado registrado | Evidência |
 | --- | --- | --- |
-| Ubuntu, display server and monitors | NOT TESTED | |
-| Package install/reinstall/remove | NOT TESTED | |
-| Global shortcut on X11 | NOT TESTED | |
-| Global shortcut on Wayland | NOT TESTED | |
-| Real Flameshot cancellation | NOT TESTED | |
-| Idle visible/minimized CPU and RSS | NOT MEASURED | |
-| Capture-to-form median/p95 | NOT MEASURED | |
-| Save-to-report median/p95 | NOT MEASURED | |
-| Recovery/review 1/10/50 findings | NOT MEASURED | |
-| FQ-008 acceptance | PENDING | All blockers must be resolved before FQ-009 |
+| Funcionamento geral informado pelo fundador | Confirmado pelo fundador | Relato na solicitação FQM-006; candidato/ambiente específicos não registrados |
+| Ambiente e SHA-256 do candidato 1.0.0 | PENDING | |
+| Instalação, remoção, reinstalação e autostart | NOT TESTED | |
+| Checklist manual do candidato acima | NOT TESTED | |
+| X11 / XWayland / Wayland puro, escalas e fullscreen | NOT TESTED | Registrar separadamente |
+| Revisão visual PDF/ODT/ZIP do candidato | NOT TESTED | |
+| CPU/RSS em repouso | NOT MEASURED | |
+| Captura e salvamento mediana/p95 | NOT MEASURED | |
+| Exportação e reinício com 1/10/50 itens | NOT MEASURED | |
+| Aceitação formal da release | PENDING | Ver RELEASE-ACCEPTANCE.md |

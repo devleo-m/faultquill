@@ -1,498 +1,523 @@
 import { useEffect, useRef, useState } from "react";
-import CaptureEditor from "./CaptureEditor";
-import { BrandMark, Icon } from "./Icons";
+import { flushSync } from "react-dom";
+import { listen } from "@tauri-apps/api/event";
+import { Icon } from "./Icons";
+import ObservationForm from "./ObservationForm";
 import {
-  type CapturePreview,
-  type Rect,
+  type PanelKind,
   type ReportState,
+  type WidgetStatus,
   addItem,
-  cancelReport,
   captureScreenshot,
-  destroyWindow,
-  discardCapture,
-  finishCapture,
   getReportState,
-  resizeWindow,
+  hidePanel,
+  pointerInMenu,
+  publishWidget,
+  quitShell,
   saveReport,
-  setCaptureFullscreen,
+  showPanel,
   startReport,
 } from "./native";
 
-// Keep the existing native window sizes and behavior until FQM-002-B/C.
-const SIZE_BTN = [76, 76] as const;
-const SIZE_MENU_IDLE = [260, 136] as const;
-const SIZE_MENU_ACTIVE = [260, 190] as const;
-const SIZE_FORM = [324, 460] as const;
-
-type Screen =
-  | "idle"
-  | "active"
-  | "capturing"
-  | "write-form"
-  | "capture-form"
-  | "capture-editor";
-
-type ToastKind = "success" | "error";
-interface Toast {
-  message: string;
-  kind: ToastKind;
-}
+type View = "button" | "menu" | "capturing" | "write" | "capture" | "notice";
+type Notice = { kind: "success" | "error"; message: string };
 
 export default function App() {
   const [report, setReport] = useState<ReportState>({
     active: false,
     item_count: 0,
   });
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [screen, setScreen] = useState<Screen>("idle");
-  const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [capturePreview, setCapturePreview] = useState<CapturePreview | null>(
-    null,
-  );
+  const [ready, setReady] = useState(false);
+  const [listenerReady, setListenerReady] = useState(false);
+  const [view, setView] = useState<View>("button");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<Toast | null>(null);
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const suppressHover = useRef(false);
-  const suppressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const captureRunning = useRef(false);
+  const [image, setImage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const lock = useRef(false);
+  const mounted = useRef(false);
+  const generation = useRef(0);
+  const initialRequest = useRef<Promise<ReportState> | null>(null);
+  const actionRef = useRef<(focus: boolean) => void>(() => {});
+  const publishQueue = useRef<Promise<void>>(Promise.resolve());
+  const viewRef = useRef<View>("button");
+  const reportRef = useRef(report);
 
-  useEffect(() => {
-    getReportState()
-      .then(setReport)
-      .catch(() => {});
-  }, []);
+  // Exactly one action may use the native report/capture API at a time.
+  async function run(action: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      console.error("FaultQuill:", e);
+      if (viewRef.current === "write" || viewRef.current === "capture")
+        setError(String(e));
+      else await showNotice("error", String(e));
+    } finally {
+      lock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
 
-  function showToast(message: string, kind: ToastKind = "success") {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast({ message, kind });
-    toastTimer.current = setTimeout(() => setToast(null), 4000);
+  function setCurrentView(v: View) {
+    viewRef.current = v;
+    setView(v);
+  }
+
+  // Render new content then show the panel — prevents flash of stale content.
+  // Focus defaults to true for form kinds, false for menu/notice.
+  async function present(
+    next: View,
+    kind: PanelKind,
+    prepare?: () => void,
+    focus = kind === "form",
+  ): Promise<void> {
+    viewRef.current = next;
+    flushSync(() => {
+      prepare?.();
+      setView(next);
+    });
+    await showPanel(kind, focus);
   }
 
   function clearForm() {
     setTitle("");
     setText("");
-    setCapturedImage(null);
+    setImage(null);
     setError(null);
   }
 
-  function goToButton() {
-    setMenuOpen(false);
-    resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
-    suppressHover.current = true;
-    if (suppressTimer.current) clearTimeout(suppressTimer.current);
-    suppressTimer.current = setTimeout(() => {
-      suppressHover.current = false;
-    }, 350);
+  // Keep the operation locked until the native panel is actually hidden.
+  async function button() {
+    await hidePanel();
+    setNotice(null);
+    setError(null);
+    setCurrentView("button");
   }
 
-  function handleWidgetEnter() {
-    if (suppressHover.current) return;
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-    setMenuOpen(true);
-    const size = report.active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
-    resizeWindow(size[0], size[1]).catch(() => {});
-  }
-
-  function handleWidgetLeave() {
-    if (closeTimer.current) clearTimeout(closeTimer.current);
-    closeTimer.current = setTimeout(() => {
-      setMenuOpen(false);
-      resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
-    }, 220);
-  }
-
-  async function handleStart() {
-    setBusy(true);
+  async function showNotice(kind: Notice["kind"], message: string) {
+    const panelKind: PanelKind = kind === "error" ? "error" : "success";
     try {
-      const state = await startReport();
-      setReport(state);
-      setScreen("active");
-      goToButton();
+      await present("notice", panelKind, () => {
+        setError(null);
+        setNotice({ kind, message });
+      });
     } catch (e) {
-      showToast(String(e), "error");
-    } finally {
-      setBusy(false);
+      console.error("Falha ao exibir notificação:", e);
+      setError(`Não foi possível ajustar a janela: ${String(e)}`);
     }
   }
 
-  async function handleCapture() {
-    if (captureRunning.current || busy || !report.active) return;
-    captureRunning.current = true;
-    setBusy(true);
-    clearForm();
-    setCapturePreview(null);
-    setMenuOpen(false);
-    setScreen("capturing");
-    try {
-      const preview = await captureScreenshot();
-      await setCaptureFullscreen(true);
-      setCapturePreview(preview);
-      setScreen("capture-editor");
-    } catch (e) {
-      await discardCapture().catch(() => {});
-      setCapturePreview(null);
-      setScreen("active");
-      setMenuOpen(true);
-      setError(String(e));
+  useEffect(() => {
+    mounted.current = true;
+    const token = ++generation.current;
+    void (async () => {
       try {
-        await setCaptureFullscreen(false);
-        await resizeWindow(SIZE_MENU_ACTIVE[0], SIZE_MENU_ACTIVE[1]);
-      } catch (restoreError) {
-        setError(
-          `${String(e)} — não foi possível restaurar o widget: ${String(restoreError)}`,
-        );
+        initialRequest.current ??= getReportState();
+        const state = await initialRequest.current;
+        if (!mounted.current || generation.current !== token) return;
+        setReport(state);
+        reportRef.current = state;
+        setReady(true);
+      } catch (e) {
+        if (!mounted.current || generation.current !== token) return;
+        await showNotice("error", `Não foi possível inicializar: ${String(e)}`);
       }
-    } finally {
-      captureRunning.current = false;
-      setBusy(false);
-    }
-  }
+    })();
+    return () => {
+      mounted.current = false;
+      generation.current++;
+    };
+  }, []);
 
-  async function handleConfirmCapture(crop: Rect, marks: Rect[]) {
-    if (captureRunning.current) return;
-    captureRunning.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      const b64 = await finishCapture(crop, marks);
+  useEffect(() => {
+    let alive = true;
+    let off: (() => void) | undefined;
+    void listen<boolean>("fq:widget-open", (event) =>
+      actionRef.current(event.payload),
+    )
+      .then((stop) => {
+        if (!alive) {
+          stop();
+          return;
+        }
+        off = stop;
+        setListenerReady(true);
+      })
+      .catch((e) => {
+        if (alive) void showNotice("error", String(e));
+      });
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    actionRef.current = openMenu;
+  });
+
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
+
+  useEffect(() => {
+    let alive = true;
+    const status: WidgetStatus = {
+      ready: ready && listenerReady,
+      active: report.active,
+      item_count: report.item_count,
+      busy,
+      menu_open: view === "menu",
+    };
+    publishQueue.current = publishQueue.current
+      .then(() => {
+        if (alive) return publishWidget(status);
+      })
+      .catch(console.error);
+    return () => {
+      alive = false;
+    };
+  }, [ready, listenerReady, report, busy, view]);
+
+  // Start the full 2500ms lifetime only after native showPanel has completed.
+  // Starting while busy can lose the timeout permanently if run() rejects it.
+  useEffect(() => {
+    if (view !== "notice" || notice?.kind !== "success" || busy || error)
+      return;
+    const timer = setTimeout(() => {
+      if (viewRef.current === "notice") void run(button);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [view, notice, busy, error]);
+
+  // Poll only while a menu is visible. The grace period allows crossing
+  // between the widget and panel, including the gap on Linux.
+  useEffect(() => {
+    if (view !== "menu" || busy) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let outsideSince: number | undefined;
+    let logged = false;
+    async function tick() {
+      if (!alive || viewRef.current !== "menu" || lock.current) return;
+      try {
+        const inside = await pointerInMenu();
+        if (!alive || viewRef.current !== "menu" || lock.current) return;
+        const now = performance.now();
+        if (inside) {
+          outsideSince = undefined;
+        } else {
+          outsideSince ??= now;
+          if (now - outsideSince >= 250) {
+            closeMenu();
+            return;
+          }
+        }
+        logged = false;
+      } catch (e) {
+        outsideSince = undefined;
+        if (!logged) console.error("FaultQuill hover:", e);
+        logged = true;
+      }
+      if (alive && viewRef.current === "menu" && !lock.current)
+        timer = setTimeout(() => void tick(), 50);
+    }
+    timer = setTimeout(() => void tick(), 50);
+    return () => {
+      alive = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [view, busy]);
+
+  // Same serialized close path for Esc, hover and dismiss button.
+  function closeMenu() {
+    void run(button);
+  }
+  function cancelForm() {
+    void run(async () => {
+      await button();
       clearForm();
-      setCapturedImage(b64);
-      setCapturePreview(null);
-      setScreen("capture-form");
-      await setCaptureFullscreen(false);
-      await resizeWindow(SIZE_FORM[0], SIZE_FORM[1]);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      captureRunning.current = false;
-      setBusy(false);
+    });
+  }
+
+  useEffect(() => {
+    function key(event: KeyboardEvent) {
+      if (event.key !== "Escape" || lock.current || !ready) return;
+      if (viewRef.current === "menu" || viewRef.current === "notice") {
+        event.preventDefault();
+        closeMenu();
+      } else if (viewRef.current === "write" || viewRef.current === "capture") {
+        event.preventDefault();
+        cancelForm();
+      }
     }
-  }
-
-  async function handleCancelCapture() {
-    if (captureRunning.current) return;
-    captureRunning.current = true;
-    setBusy(true);
-    setError(null);
-    try {
-      await discardCapture();
-      setCapturePreview(null);
-      setScreen("active");
-      setMenuOpen(false);
-      await setCaptureFullscreen(false);
-      await resizeWindow(SIZE_BTN[0], SIZE_BTN[1]);
-    } catch (e) {
-      setError(String(e));
-      setMenuOpen(true);
-    } finally {
-      captureRunning.current = false;
-      setBusy(false);
+    function blur() {
+      if (viewRef.current === "menu" && !lock.current) closeMenu();
     }
-  }
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", blur);
+    };
+  }, [view, ready]);
 
-  function handleWrite() {
-    goToButton();
-    clearForm();
-    setScreen("write-form");
-    resizeWindow(SIZE_FORM[0], SIZE_FORM[1]).catch(() => {});
-  }
-
-  async function handleSave() {
-    if (busy) return;
-    if (!title.trim() && !text.trim() && !capturedImage) {
-      setError("Preencha ao menos o título ou o texto.");
+  function openMenu(focus: boolean) {
+    if (
+      !ready ||
+      lock.current ||
+      viewRef.current === "capturing" ||
+      viewRef.current === "write" ||
+      viewRef.current === "capture" ||
+      viewRef.current === "notice"
+    )
+      return;
+    if (viewRef.current === "menu") {
+      if (focus) {
+        void run(async () => {
+          const kind = reportRef.current.active ? "active_menu" : "idle_menu";
+          await showPanel(kind, true);
+        });
+      }
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
-      const state = await addItem(title, text, capturedImage ?? undefined);
-      setReport(state);
-      clearForm();
-      setScreen("active");
-      goToButton();
-      showToast(`Item ${state.item_count} registrado`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function handleCancelForm() {
-    clearForm();
-    void setCaptureFullscreen(false).catch(() => {});
-    setScreen("active");
-    goToButton();
-  }
-
-  async function handleFinalize() {
-    setBusy(true);
-    try {
-      const saved = await saveReport();
-      if (saved) {
-        setReport({ active: false, item_count: 0 });
-        setScreen("idle");
-        goToButton();
-        showToast("Relatório salvo com sucesso");
-      } else {
-        goToButton();
+    void run(async () => {
+      setError(null);
+      setNotice(null);
+      try {
+        const kind = reportRef.current.active ? "active_menu" : "idle_menu";
+        await present("menu", kind, undefined, focus);
+      } catch (e) {
+        await showNotice(
+          "error",
+          `Não foi possível abrir o menu: ${String(e)}`,
+        );
       }
-    } catch (e) {
-      showToast(String(e), "error");
-      goToButton();
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function handleDiscard() {
-    setBusy(true);
-    try {
-      await cancelReport();
-      setReport({ active: false, item_count: 0 });
-      setScreen("idle");
-      goToButton();
-      showToast("Relatório descartado");
-    } catch (e) {
-      showToast(String(e), "error");
-    } finally {
-      setBusy(false);
-    }
+  function start() {
+    void run(async () => {
+      try {
+        const state = await startReport();
+        setReport(state);
+        reportRef.current = state;
+        await button();
+      } catch (e) {
+        await showNotice("error", String(e));
+      }
+    });
   }
 
-  async function handleQuit() {
-    await destroyWindow();
+  function write() {
+    void run(async () => {
+      clearForm();
+      try {
+        await present("write", "form");
+      } catch (e) {
+        await showNotice("error", String(e));
+      }
+    });
   }
 
-  const isFormScreen = screen === "write-form" || screen === "capture-form";
+  function capture() {
+    if (!reportRef.current.active) return;
+    void run(async () => {
+      clearForm();
+      setCurrentView("capturing");
+      await hidePanel();
+      let result: string | null;
+      try {
+        result = await captureScreenshot();
+      } catch (e) {
+        await showNotice("error", `Não foi possível capturar: ${String(e)}`);
+        return;
+      }
+      if (result === null) {
+        await button();
+        return;
+      }
+      await present("capture", "form", () => setImage(result));
+    });
+  }
+
+  function save() {
+    if (!title.trim() && !text.trim() && !image) return;
+    void run(async () => {
+      setError(null);
+      let state: ReportState;
+      try {
+        state = await addItem(title, text, image ?? undefined);
+      } catch (e) {
+        setError(String(e));
+        return;
+      }
+      setReport(state);
+      reportRef.current = state;
+      clearForm();
+      await showNotice("success", "Observação registrada");
+    });
+  }
+
+  function finalize() {
+    void run(async () => {
+      let saved: boolean;
+      try {
+        saved = await saveReport();
+      } catch (e) {
+        await showNotice("error", String(e));
+        return;
+      }
+      if (!saved) {
+        await button();
+        return;
+      }
+      const cleared = { active: false, item_count: 0 };
+      setReport(cleared);
+      reportRef.current = cleared;
+      await showNotice("success", "Relatório salvo: PDF, ODT e ZIP");
+    });
+  }
+
+  function quit() {
+    void run(async () => {
+      try {
+        await quitShell();
+      } catch (e) {
+        await showNotice("error", String(e));
+      }
+    });
+  }
+
+  function retryInitialisation() {
+    void run(async () => {
+      try {
+        const state = await getReportState();
+        setReport(state);
+        reportRef.current = state;
+        await button();
+        setReady(true);
+      } catch (e) {
+        await showNotice("error", String(e));
+      }
+    });
+  }
+
+  if (view === "write" || view === "capture") {
+    return (
+      <ObservationForm
+        image={image}
+        title={title}
+        text={text}
+        busy={busy}
+        error={error}
+        onTitle={setTitle}
+        onText={setText}
+        onSave={save}
+        onCancel={cancelForm}
+      />
+    );
+  }
+
   return (
-    <>
-      {screen === "capture-editor" && capturePreview && (
-        <CaptureEditor
-          preview={capturePreview}
-          busy={busy}
-          error={error}
-          onConfirm={(crop, marks) => void handleConfirmCapture(crop, marks)}
-          onCancel={() => void handleCancelCapture()}
-        />
-      )}
-      {!isFormScreen && screen !== "capture-editor" && (
-        <div className="widget">
-          <div
-            className="menu-wrap"
-            onMouseEnter={handleWidgetEnter}
-            onMouseLeave={handleWidgetLeave}
-          >
-            {menuOpen && (
-              <div className="menu" id="faultquill-actions">
-                {!report.active ? (
-                  <>
-                    <button
-                      className="menu-item accent"
-                      onClick={handleStart}
-                      disabled={busy}
-                    >
-                      <Icon name="play" /> Iniciar relatório
-                    </button>
-                    <div className="menu-divider" />
-                    <button className="menu-item danger" onClick={handleQuit}>
-                      <Icon name="power" /> Sair
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="menu-item"
-                      onClick={handleCapture}
-                      disabled={busy}
-                    >
-                      <Icon name="camera" /> Print
-                    </button>
-                    <button
-                      className="menu-item"
-                      onClick={handleWrite}
-                      disabled={busy}
-                    >
-                      <Icon name="pen" /> Escrever
-                    </button>
-                    <div className="menu-divider" />
-                    <button
-                      className="menu-item accent"
-                      onClick={handleFinalize}
-                      disabled={busy}
-                    >
-                      <Icon name="flag" /> Finalizar
-                    </button>
-                    <button
-                      className="menu-item danger"
-                      onClick={handleDiscard}
-                      disabled={busy}
-                    >
-                      <Icon name="trash" /> Descartar
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            <button
-              className={`fab${report.active ? " fab-active" : ""}`}
-              onClick={toggleMenu}
-              disabled={busy || screen === "capturing"}
-              aria-label="FaultQuill"
-              aria-expanded={menuOpen}
-              aria-controls={menuOpen ? "faultquill-actions" : undefined}
-            >
-              <BrandMark />
-              {report.active && report.item_count > 0 && (
-                <span className="fab-badge" aria-hidden="true">
-                  {report.item_count > 999 ? "999+" : report.item_count}
-                </span>
-              )}
-            </button>
-          </div>
-          {error && (
-            <p className="error-msg" role="alert">
-              {error}
-            </p>
+    <div className="panel-root">
+      {view === "menu" && (
+        <div className="menu" id="faultquill-actions">
+          {!report.active ? (
+            <>
+              <button
+                type="button"
+                className="menu-item accent"
+                disabled={busy}
+                onClick={start}
+              >
+                <Icon name="play" /> Iniciar relatório
+              </button>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={quit}
+              >
+                <Icon name="power" /> Sair
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={capture}
+              >
+                <Icon name="camera" /> Print
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                disabled={busy}
+                onClick={write}
+              >
+                <Icon name="pen" /> Escrever
+              </button>
+              <div className="menu-divider" />
+              <button
+                type="button"
+                className="menu-item accent"
+                disabled={busy}
+                onClick={finalize}
+              >
+                <Icon name="flag" /> Finalizar
+              </button>
+            </>
           )}
         </div>
       )}
-      {screen === "write-form" && (
-        <div className="form-root">
-          <div className="form-card">
-            <h2>Escrever</h2>
-            <label>
-              Título
-              <input
-                autoFocus
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Título da observação"
-                maxLength={200}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSave();
-                }}
-              />
-            </label>
-            <label>
-              Texto
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Descreva o que observou…"
-                maxLength={2000}
-                rows={5}
-              />
-            </label>
-            {error && (
-              <p className="error-msg" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="form-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={handleCancelForm}
-                disabled={busy}
-              >
-                Cancelar
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleSave}
-                disabled={busy}
-              >
-                {busy ? "Salvando…" : "Salvar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {screen === "capture-form" && capturedImage && (
-        <div className="form-root">
-          <div className="form-card">
-            <h2>Print</h2>
-            <img
-              className="preview-img"
-              src={`data:image/png;base64,${capturedImage}`}
-              alt="Captura"
-            />
-            <label>
-              Título
-              <input
-                autoFocus
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Título da evidência"
-                maxLength={200}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleSave();
-                }}
-              />
-            </label>
-            <label>
-              Texto
-              <textarea
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="O que acontece aqui?"
-                maxLength={2000}
-                rows={3}
-              />
-            </label>
-            {error && (
-              <p className="error-msg" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="form-actions">
-              <button
-                className="btn btn-ghost"
-                onClick={handleCancelForm}
-                disabled={busy}
-              >
-                Cancelar
-              </button>
-              <button
-                className="btn btn-primary"
-                onClick={handleSave}
-                disabled={busy}
-              >
-                {busy ? "Salvando…" : "Salvar"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-      {toast && (
+      {view === "notice" && notice && (
         <div
-          className="toast"
-          data-kind={toast.kind}
-          role={toast.kind === "error" ? "alert" : "status"}
+          className="fq-notice"
+          data-kind={notice.kind}
+          role={notice.kind === "error" ? "alert" : "status"}
         >
-          <Icon name={toast.kind === "error" ? "alert" : "check"} />
-          <span>{toast.message}</span>
+          <Icon name={notice.kind === "error" ? "alert" : "check"} />
+          <div className="notice-content">
+            <p>{notice.message}</p>
+            {!ready && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={busy}
+                onClick={retryInitialisation}
+              >
+                Tentar novamente
+              </button>
+            )}
+            {error && <p className="notice-detail">{error}</p>}
+          </div>
+          {ready && (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Dispensar notificação"
+              disabled={busy}
+              onClick={closeMenu}
+            >
+              <Icon name="close" />
+            </button>
+          )}
         </div>
       )}
-    </>
+      {view !== "notice" && error && (
+        <p className="error-msg" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
   );
-
-  function toggleMenu() {
-    if (menuOpen) {
-      setMenuOpen(false);
-      resizeWindow(SIZE_BTN[0], SIZE_BTN[1]).catch(() => {});
-    } else {
-      setMenuOpen(true);
-      const size = report.active ? SIZE_MENU_ACTIVE : SIZE_MENU_IDLE;
-      resizeWindow(size[0], size[1]).catch(() => {});
-    }
-  }
 }

@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capture-overlay",
+  "description": "Dedicated capture editor overlay window.",
+  "windows": ["capture-overlay"],
+  "permissions": [
+    "allow-get-capture-preview",
+    "allow-finish-capture",
+    "allow-discard-capture"
+  ]
+}

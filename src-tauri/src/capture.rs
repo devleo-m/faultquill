@@ -24,7 +24,7 @@ pub struct Frame {
     rgba: Vec<u8>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Preview {
     pub width: u32,
     pub height: u32,

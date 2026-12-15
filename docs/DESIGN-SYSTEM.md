@@ -39,18 +39,38 @@ Fonte system-ui, sem downloads. Texto principal 13 px; auxiliar 12 px; títulos 
 
 1. Abrir: somente botão flutuante, lateral direita, margem de 16 px, centro vertical. Restaurar relatório ativo automaticamente.
 2. Clique: menu compacto à esquerda, sem mover o botão. Sem relatório: Iniciar relatório/Sair. Com relatório: Print/Escrever/Finalizar. Fechar por clique fora ou Esc.
-3. Print: ocultar widget; capturar o monitor; mostrar a imagem congelada ocupando toda a tela com escala correta. Escurecer somente fora da seleção; marcar em vermelho sem zoom automático; toolbar sobreposta. Rust grava apenas o recorte e as marcações.
+3. Print: ocultar widget; capturar o monitor; mostrar a imagem congelada ocupando toda a tela com escala correta. Abrir direto na marcação vermelha, sem seleção de recorte nem zoom automático; toolbar sobreposta com desfazer e limpar marcações. Confirmar salva a tela inteira, com ou sem marcações.
 4. Formulário: título, texto e prévia quando existir; Salvar/Cancelar. Retornar ao widget.
 5. Finalizar: diálogo nativo para nome/destino; ZIP contendo Markdown e PNGs; mensagem discreta de sucesso.
 
 ## Fases e status
 
 FQM-001: PR #26 integrada, CI verde, captura e marcação relatadas pelo fundador; tamanho de captura não aceito.
-FQM-002-A: tokens e apresentação — implementação a validar. A janela ainda usa os tamanhos do código-base; hover e Descartar continuam temporariamente presentes.
-FQM-002-B: clique, foco, ancoragem, remoção dos temporizadores conflitantes, retirada da ação destrutiva do menu principal.
-FQM-002-C: overlay dedicado em tela cheia, escala, recorte, marcação e restauração do widget.
-FQM-002-D: acabamento de formulário, notificações, erros e validação gráfica completa.
-FQM-003: exportação ZIP e integridade dos dados.
-FQM-004: instalação e uso real.
+FQM-002-A: PR #27 integrada; tokens e identidade visual.
+FQM-002-B: PR #29 integrada; backend X11/XWayland e ancoragem. Testado pelo fundador no Ubuntu/GNOME com XWayland. Wayland puro NOT TESTED.
+FQM-002-C: PR #30 integrada; overlay dedicado em tela cheia, escala, recorte, marcação, restauração do widget. Captura em tela cheia relatada pelo fundador. Outros compositores NOT TESTED.
+FQM-002-D: Implementado. Formulário único (`ObservationForm`), notificação dimensionada (`fq-notice`), menu sem Descartar, guard de concorrência `run`/`lock`. Erros preservam dados e permitem retry. Overlay corrige `handleCancel` (busy=true na falha) e elimina inline styles. Manifesto `build.rs` corrigido. Gates CI verdes: 62 testes frontend, 26 Rust, .deb 4,80 MiB. QA manual pendente pelo fundador.
+FQM-003: exportação ZIP planejada. Markdown já funciona; ZIP não implementado.
+FQM-004: instalação e uso real planejados.
 
-Não confundir protótipo aprovado, código implementado, testes automatizados e aceitação manual. Nunca inventar resultados. A fase A não resolve o tamanho de captura nem comprova funcionamento no compositor.
+## Painel único de observação
+
+- `ObservationForm` renderiza título, texto e prévia (quando existir); Salvar/Cancelar/Fechar.
+- Imagem sem texto é permitida; PNG original preservado sem transformação.
+- Erro de save mantém formulário e permite nova tentativa.
+- Cancelar fecha o formulário sem salvar; relatório permanece ativo.
+
+## Notificação (`fq-notice`)
+
+- Sucesso: 324×112, role="status", desaparece automaticamente após 2500 ms.
+- Erro: 324×200 (máx 184 px visível, scroll), role="alert", permanece até dispensar.
+- Sem emojis. Ícone SVG + texto. Botão Dispensar disponível quando app inicializado.
+- Erro de inicialização: sem Dispensar; apenas Tentar novamente enquanto `ready=false`.
+- Esc fecha menu e notificação quando `ready=true`; ignorado em erro de inicialização.
+- Blur fecha somente menu, nunca formulário nem overlay.
+
+## Limitações residuais de posicionamento
+
+A âncora centraliza a janela nativa. Menus mais altos que o botão deslocam Y do botão; não testado em Wayland puro. Não prometer posição exata em compositor não testado.
+
+Não confundir protótipo aprovado, código implementado, testes automatizados e aceitação manual. Nunca inventar resultados.

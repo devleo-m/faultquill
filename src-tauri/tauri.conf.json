@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "FaultQuill",
   "mainBinaryName": "faultquill",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "identifier": "com.faultquill.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,19 +14,41 @@
     "windows": [
       {
         "label": "main",
+        "title": "FaultQuill — Painel",
+        "width": 324,
+        "height": 460,
+        "visible": false,
+        "focus": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "resizable": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "minimizable": false,
+        "maximizable": false
+      },
+      {
+        "label": "widget",
         "title": "FaultQuill",
-        "width": 76,
-        "height": 76,
+        "width": 48,
+        "height": 48,
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "visibleOnAllWorkspaces": true,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "resizable": false,
         "skipTaskbar": true,
-        "shadow": false
+        "shadow": false,
+        "minimizable": false,
+        "maximizable": false
       }
     ],
     "security": {
-      "capabilities": ["main-window"],
+      "capabilities": ["main-window", "capture-overlay", "widget-window"],
       "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:1420 ws://127.0.0.1:1420; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
     }
@@ -41,11 +63,12 @@
       "icons/256x256.png",
       "icons/512x512.png"
     ],
-    "shortDescription": "Local desktop QA evidence and Markdown reports",
+    "shortDescription": "Local desktop QA reports in PDF, ODT and ZIP",
     "linux": {
       "deb": {
         "depends": [
           "xdg-utils",
+          "libreoffice-writer",
           "libpipewire-0.3-0t64",
           "libxcb1",
           "libxcb-randr0",

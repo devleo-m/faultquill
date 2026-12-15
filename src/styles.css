@@ -101,27 +101,41 @@ textarea:focus-visible {
   user-select: none;
 }
 
-/* FQM-002-A: only paint/layout inside the existing Tauri window.
-   Native window anchoring and click-only interaction belong to 002-B. */
-.widget {
+/* Widget window: button fills its own 48×48 native window. */
+.fixed-widget {
   position: fixed;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: flex-start;
-  gap: var(--space-1);
-  padding: var(--space-2);
-  pointer-events: none;
+  display: grid;
+  place-items: center;
+  background: transparent;
 }
 
-.menu-wrap {
-  display: flex;
-  align-items: flex-start;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  pointer-events: auto;
-  flex: 0 0 auto;
+.fixed-widget .fab {
+  width: 48px;
+  height: 48px;
+  box-shadow: none;
+}
+
+/* Panel window: menu/notice centered; sized by shell::geometry. */
+.panel-root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  overflow: hidden;
+}
+
+.panel-root .menu {
+  width: 100%;
+  max-width: 184px;
+}
+
+.panel-root .fq-notice {
+  width: 100%;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .fab {
@@ -417,82 +431,163 @@ textarea:focus-visible {
   pointer-events: auto;
 }
 
-.toast {
-  position: fixed;
-  right: var(--space-2);
-  bottom: var(--space-2);
-  z-index: 200;
-  max-width: calc(100% - 16px);
+.form-heading {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--panel);
-  box-shadow: var(--shadow-panel);
-  color: var(--text);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  animation: toast-in var(--motion-toast) var(--ease-out) both;
+  min-height: 28px;
 }
-
-.toast[data-kind="success"] .fq-icon {
+.form-heading > .fq-icon {
+  color: var(--accent);
+}
+.form-heading h2 {
+  flex: 1;
+  min-width: 0;
+}
+.icon-button {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.icon-button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+.icon-button:disabled {
+  opacity: 0.5;
+}
+.form-card {
+  min-height: 0;
+}
+.form-card .preview-img {
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+.form-card .form-actions {
+  flex: 0 0 auto;
+}
+/* The notice lives in a deliberately enlarged native window, not the 76px widget. */
+.fq-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 244px;
+  max-height: 184px;
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-panel);
+  font-size: 13px;
+  pointer-events: auto;
+  animation: notice-in var(--motion-toast) var(--ease-out) both;
+}
+.fq-notice[data-kind="success"] > .fq-icon {
   color: var(--success);
 }
-.toast[data-kind="error"] .fq-icon {
+.fq-notice[data-kind="error"] > .fq-icon {
   color: var(--danger);
 }
-
-@keyframes toast-in {
+.notice-content {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.notice-content p {
+  margin: 0;
+}
+.notice-content .btn {
+  margin-top: var(--space-2);
+}
+.notice-detail {
+  color: var(--danger);
+  font-size: 12px;
+}
+@keyframes notice-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateX(4px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
   }
 }
+.capture-loading {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  background: var(--bg);
+  color: var(--text);
+  padding: var(--space-4);
+}
+.capture-loading .error-msg {
+  max-width: min(500px, 100%);
+}
 
-/* Preserve the existing editor geometry until 002-C. Do NOT convert this
-   toolbar to an overlay or change SVG coordinate mapping in this task. */
 .capture-editor {
   position: fixed;
   inset: 0;
   z-index: 500;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
 }
-
+.capture-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
 .capture-toolbar {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-2);
+  gap: var(--space-1);
+  max-width: calc(100% - 24px);
+  width: max-content;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-panel);
 }
-
 .capture-toolbar span {
   color: var(--muted);
   font-size: 12px;
+  padding: 0 var(--space-2);
 }
-.capture-surface {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  height: 0;
-  display: block;
-  touch-action: none;
-  cursor: crosshair;
+.capture-error {
+  position: absolute;
+  z-index: 3;
+  bottom: var(--space-3);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100% - 24px));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -503,7 +598,8 @@ textarea:focus-visible {
   .form-card input,
   .form-card textarea,
   .btn,
-  .toast,
+  .fq-notice,
+  .icon-button,
   .capture-toolbar button {
     animation: none;
     transition: none;

@@ -1,19 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Floating widget and native capture editor.",
+  "description": "Auxiliary panel and report controller.",
   "windows": ["main"],
   "permissions": [
     "allow-get-report-state",
     "allow-start-report",
     "allow-cancel-report",
     "allow-capture-screenshot",
-    "allow-finish-capture",
-    "allow-discard-capture",
     "allow-add-item",
     "allow-save-report",
-    "core:window:allow-set-size",
-    "core:window:allow-set-fullscreen",
-    "core:window:allow-destroy"
+    "allow-publish-widget",
+    "allow-show-panel",
+    "allow-hide-panel",
+    "allow-pointer-in-menu",
+    "allow-quit-shell",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }
