@@ -66,6 +66,7 @@
     "shortDescription": "Local desktop QA reports in PDF, ODT and ZIP",
     "linux": {
       "deb": {
+        "postInstallScript": "debian/postinst",
         "depends": [
           "xdg-utils",
           "libreoffice-writer",
