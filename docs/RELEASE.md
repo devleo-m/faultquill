@@ -41,3 +41,17 @@ Siga [INSTALL.md](INSTALL.md) para instalar, abrir pelo menu e conferir o autost
 ## 4. Publicação manual
 
 Revise assets, versão, checksums, notices, limitações gráficas, instalação e aprovação formal. Publique manualmente pelo GitHub Releases somente após aceite. Registre URL e SHA-256 do instalador no registro de aceitação ou documentação subsequente. Correções após publicação exigem nova versão e tag; não substitua silenciosamente os assets distribuídos.
+
+## Assets preparados localmente para 1.0.0
+
+Os arquivos de distribuição podem ser preparados em `dist/release/1.0.0/` (diretório ignorado pelo Git), usando `fq-release stage-release`. Essa pasta contém os quatro assets a anexar à release: `FaultQuill_1.0.0_amd64.deb`, `FaultQuill_1.0.0_notices.tar.gz`, `LICENSE` e `SHA256SUMS`. Verificar com `sha256sum -c SHA256SUMS` dentro da pasta. Não commitar binários.
+
+O README aponta para a página pública [Releases](https://github.com/devleo-m/faultquill/releases). Após concluir os controles acima e publicar o rascunho criado pelo workflow, o instalador ficará disponível nos Assets. O endereço direto esperado é `https://github.com/devleo-m/faultquill/releases/download/v1.0.0/FaultQuill_1.0.0_amd64.deb`; ele só funciona após a publicação com esse nome exato.
+
+Texto sugerido para as notas públicas:
+
+> FaultQuill 1.0.0 — Local desktop reporting for Ubuntu amd64.
+>
+> Capture and annotate screenshots, add written observations, and export PDF, editable ODT, and ZIP reports from a floating widget. Processing stays on your machine. The Debian package declares LibreOffice Writer for PDF conversion.
+>
+> Download the four release assets into the same folder. Run `sha256sum -c SHA256SUMS`, then `sudo apt install ./FaultQuill_1.0.0_amd64.deb`. Launch FaultQuill from the Ubuntu application menu. Graphics behavior depends on the display server, compositor, and monitor scaling; consult the repository documentation for limitations.

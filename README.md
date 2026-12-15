@@ -3,6 +3,10 @@
   <p><strong>Capture evidence. Document findings. Share reports.</strong></p>
   <p>A local desktop reporting tool for Ubuntu, built with Rust, Tauri, and React.</p>
   <p><strong>Version 1.0.0</strong> · Ubuntu amd64 · MIT License</p>
+  <p>
+    <a href="https://github.com/devleo-m/faultquill/releases"><strong>Download for Ubuntu (.deb)</strong></a>
+    · <a href="#installation">Installation instructions</a>
+  </p>
 </div>
 
 ## Overview
@@ -27,7 +31,13 @@ The functional scope of the 1.0.0 MVP is complete. Stable distribution remains s
 
 ## Installation
 
-The distribution target is **Ubuntu amd64**, using a Debian package. Obtain the installer and accompanying checksum and license assets from the project's published GitHub Release when available.
+The distribution target is **Ubuntu amd64**, using a Debian package.
+
+1. Open [FaultQuill Releases](https://github.com/devleo-m/faultquill/releases).
+2. Under the release's **Assets**, download `FaultQuill_1.0.0_amd64.deb`, `FaultQuill_1.0.0_notices.tar.gz`, `LICENSE`, and `SHA256SUMS` into the same folder.
+3. Open a terminal in that folder and run the commands below.
+
+**Release availability:** Version 1.0.0 is prepared locally and awaiting release acceptance and publication. The download link opens the official releases page; the installer will appear there once published.
 
 From the directory containing the downloaded release assets:
 
