@@ -156,7 +156,7 @@ The installer is generated at `src-tauri/target/release/bundle/deb/FaultQuill_1.
 | [Release acceptance](docs/RELEASE-ACCEPTANCE.md) | Record evidence and maintainer approval before stable publication. |
 | [Third-party notices](docs/THIRD-PARTY-NOTICES.md) | Review dependency attribution and redistribution obligations. |
 
-GitHub Actions runs the quality gates and package checks. The tag-driven release workflow checks recorded approval and prepares an **unpublished draft**; the maintainer controls final publication. Automated checks do not replace manual QA or license review. Supporting documents currently include Portuguese-language content.
+GitHub Actions runs the quality gates and package checks. The tag-driven release workflow checks CI, reports recorded acceptance status and prepares an **unpublished draft** for final review; the maintainer controls publication after approval. Automated checks do not replace manual QA or license review. Supporting documents currently include Portuguese-language content.
 
 ## License
 
