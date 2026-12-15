@@ -1,23 +1,43 @@
-# FaultQuill release process — Ubuntu amd64
+# FaultQuill 1.0.0 — release Ubuntu amd64
 
-Version 0.1.0 is the first intended MVP release. No automatic publication, signing, updating, or Windows/macOS support is introduced. The maintainer controls all branch operations, tags and publication.
+O desenvolvimento funcional do MVP está encerrado. O fundador confirmou o uso funcional; a publicação estável exige o registro formal do candidato. O mantenedor controla instalação, branches, tags e publicação. Sem publicação ou atualização automática.
 
-## 1. Candidate acceptance
+## 1. Aceitação do candidato
 
-Build the Rust release utility first with `cargo build --manifest-path tools/qa/Cargo.toml --release --locked --bin fq-release`. Run the full CI and follow [Ubuntu QA](QA-UBUNTU.md) using synthetic data and a representative real QA session. Record exact environment, actual performance and manual results. Build the package with `pnpm tauri build --bundles deb`; inspect it with `tools/qa/target/release/fq-release verify-deb path/to/actual.deb 0.1.0`. Build the candidate assets locally with `tools/qa/target/release/fq-release stage-release 0.1.0 /tmp/fq-release-candidate-0.1.0` (output must not exist). Inspect notices archive, record licensing review and resolve obligations. Fill [release acceptance](RELEASE-ACCEPTANCE.md), set APPROVED only after evidence exists. Re-run relevant tests if functional code changes; no fabricated measurements. The staging command requires installed frozen frontend deps and the desktop package already built. It is an automation helper, not part of the app.
+Use o Node de `.node-version` e execute os quality gates do projeto. Siga [QA Ubuntu](QA-UBUNTU.md), registre o ambiente, os resultados e as medições reais. Construa e valide o instalador:
 
-## 2. Stable promotion and tag
+```bash
+cargo build --manifest-path tools/qa/Cargo.toml --release --locked
+pnpm tauri build --bundles deb
+tools/qa/target/release/fq-release verify-deb src-tauri/target/release/bundle/deb/FaultQuill_1.0.0_amd64.deb 1.0.0
+```
 
-Submit FQ-009 to development. Require green CI. Commit the completed QA/acceptance records to development and review them. Open a separate development → master PR; do not merge it until the quality gate passes. After merge, confirm master CI success and no unreviewed changes; create an annotated v0.1.0 tag on that accepted master commit. The tag, Cargo, package.json, Tauri config and .deb versions must match. Never reuse or move a published tag. Protect master and v* tags with repository rules if available.
+O verificador exige as dependências existentes e `libreoffice-writer`. Valide a conversão real com Writer instalado:
 
-The tag-driven workflow validates tag format, master ancestry and approval record, calls the same CI workflow with read-only repository permission, then passes a verified artifact to a separate job with contents:write. That job creates an unpublished GitHub Release draft, never publishes and never overwrites an existing release. If it fails, inspect logs and existing draft before retrying. Never delete or move a published tag to repair a build. A failed unpublished tag is handled by the maintainer with an explicit corrected version/release plan. CI artifacts expire after 14 days; release drafts are separate.
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml --locked export_bundle::tests::real_libreoffice_conversion -- --ignored --exact
+```
 
-## 3. Verify and install
+Prepare os assets em um diretório novo:
 
-Download FaultQuill_0.1.0_amd64.deb, FaultQuill_0.1.0_notices.tar.gz, LICENSE and SHA256SUMS from the same trusted GitHub draft/release. Run `sha256sum -c SHA256SUMS` from that directory. A checksum detects corruption or mismatch, not authenticity independently of the trusted release source. Install on supported Ubuntu amd64 with `sudo apt install ./FaultQuill_0.1.0_amd64.deb`. Start FaultQuill from the menu, create a project and active session. Configure an Ubuntu custom shortcut for `/usr/bin/faultquill --capture` (suggested Ctrl+Alt+Shift+F). FaultQuill must already be open. Use the manual capture button if the shortcut fails; Wayland behavior depends on compositor permissions. Test the exact draft artifact before publishing. Share only REPORT.md and findings/ together; do not share .draft or .recovery.
+```bash
+tools/qa/target/release/fq-release stage-release 1.0.0 /tmp/fq-release-candidate-1.0.0
+```
 
-Remove with `sudo apt remove fault-quill`; remove the custom keyboard shortcut manually. Preserve user data and back up before reinstalling. The package does not intentionally remove user-selected output directories or app-data. Verify this on the workstation rather than assuming it.
+O staging requer as dependências frontend instaladas e o pacote construído. Inspecione inventário e textos de licenças no arquivo de notices; registre a revisão e resolva obrigações antes de distribuir. Preencha [aceitação](RELEASE-ACCEPTANCE.md); marque APPROVED apenas com evidências completas. Não invente medições ou aprovação. Alterações funcionais posteriores exigem repetir os testes relevantes.
 
-## 4. Manual publication
+## 2. Promoção e tag
 
-Review the GitHub draft, assets, version, checksum, license notices, documented limitations and actual installation results. Publish via GitHub Releases only after approval. Record the release URL and asset SHA-256 in the acceptance record or a follow-up documentation commit. If a release needs correction, prepare a new version, run the same gates and publish a new tag; do not silently replace released artifacts.
+Mantenha o fluxo existente por development e revisão para master. Exija CI verde, registros de QA revisados e aprovação antes do merge estável. Confirme o CI de master e crie manualmente uma tag anotada `v1.0.0` no commit aceito. Tag, Cargo, package.json, configuração Tauri e pacote Debian devem concordar. Nunca mova ou reutilize uma tag publicada.
+
+O workflow existente valida a tag, ancestralidade em master e aceitação explícita; reutiliza o CI e transfere os artefatos verificados ao job com permissão de escrita. Esse job cria somente um GitHub Release em rascunho, sem sobrescrever release existente. Em falha, inspecione logs e o rascunho antes de repetir. Artefatos de CI expiram após 14 dias; os assets da release são separados.
+
+## 3. Verificação e instalação
+
+Baixe `FaultQuill_1.0.0_amd64.deb`, `FaultQuill_1.0.0_notices.tar.gz`, `LICENSE` e `SHA256SUMS` da mesma origem confiável. Execute `sha256sum -c SHA256SUMS`. Checksums não autenticam a origem por si só.
+
+Siga [INSTALL.md](INSTALL.md) para instalar, abrir pelo menu e conferir o autostart no login. Teste o artefato exato do rascunho: widget, hover, captura nativa e marcação, texto e exportação PDF/ODT/ZIP. Confira os documentos e as mesmas imagens nos três formatos. Compartilhe a pasta exportada; dados internos de rascunho e recuperação não fazem parte da entrega.
+
+## 4. Publicação manual
+
+Revise assets, versão, checksums, notices, limitações gráficas, instalação e aprovação formal. Publique manualmente pelo GitHub Releases somente após aceite. Registre URL e SHA-256 do instalador no registro de aceitação ou documentação subsequente. Correções após publicação exigem nova versão e tag; não substitua silenciosamente os assets distribuídos.

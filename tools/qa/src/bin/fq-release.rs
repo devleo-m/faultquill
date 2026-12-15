@@ -155,6 +155,7 @@ fn verify_deb(deb: &Path, version: Option<&str>) -> Result<()> {
     )?;
     for dep in [
         "xdg-utils",
+        "libreoffice-writer",
         "libpipewire-0.3-0t64",
         "libxcb1",
         "libxcb-randr0",
@@ -577,7 +578,7 @@ mod tests {
         ] {
             fs::create_dir_all(p.join(dir)).unwrap();
         }
-        fs::write(p.join("DEBIAN/control"),"Package: fault-quill\nVersion: 0.1.0\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDepends: xdg-utils, libpipewire-0.3-0t64, libxcb1, libxcb-randr0, libdbus-1-3, libwayland-client0, libegl1, libgbm1\nDescription: release fixture\n").unwrap();
+        fs::write(p.join("DEBIAN/control"),"Package: fault-quill\nVersion: 0.1.0\nArchitecture: amd64\nMaintainer: Fixture <fixture@example.invalid>\nDepends: xdg-utils, libreoffice-writer, libpipewire-0.3-0t64, libxcb1, libxcb-randr0, libdbus-1-3, libwayland-client0, libegl1, libgbm1\nDescription: release fixture\n").unwrap();
         let binary = p.join("usr/bin/faultquill");
         fs::write(&binary, "fixture").unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
@@ -596,6 +597,12 @@ mod tests {
         build();
         assert!(verify_deb(&deb, Some("0.1.0")).is_ok());
         assert!(verify_deb(&deb, Some("0.1.1")).is_err());
+        let control = p.join("DEBIAN/control");
+        let valid_control = fs::read_to_string(&control).unwrap();
+        fs::write(&control, valid_control.replace("libreoffice-writer, ", "")).unwrap();
+        build();
+        assert!(verify_deb(&deb, None).is_err());
+        fs::write(&control, valid_control).unwrap();
         fs::remove_file(&binary).unwrap();
         build();
         assert!(verify_deb(&deb, None).is_err());
