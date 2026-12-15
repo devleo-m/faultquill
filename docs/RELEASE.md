@@ -28,9 +28,9 @@ O staging requer as dependências frontend instaladas e o pacote construído. In
 
 ## 2. Promoção e tag
 
-Mantenha o fluxo existente por development e revisão para master. Exija CI verde, registros de QA revisados e aprovação antes do merge estável. Confirme o CI de master e crie manualmente uma tag anotada `v1.0.0` no commit aceito. Tag, Cargo, package.json, configuração Tauri e pacote Debian devem concordar. Nunca mova ou reutilize uma tag publicada.
+Mantenha o fluxo existente por development e revisão para master. Exija CI verde para promover o candidato. Confirme o CI de master e crie manualmente uma tag anotada `v1.0.0` no commit candidato. O rascunho pode ser criado antes da aceitação final; não publique até a revisão dos artefatos e o aceite. Tag, Cargo, package.json, configuração Tauri e pacote Debian devem concordar. Nunca mova ou reutilize uma tag publicada.
 
-O workflow existente valida a tag, ancestralidade em master e aceitação explícita; reutiliza o CI e transfere os artefatos verificados ao job com permissão de escrita. Esse job cria somente um GitHub Release em rascunho, sem sobrescrever release existente. Em falha, inspecione logs e o rascunho antes de repetir. Artefatos de CI expiram após 14 dias; os assets da release são separados.
+O workflow valida a tag e a ancestralidade em master, registra um aviso quando a aceitação está pendente; reutiliza o CI e transfere os artefatos verificados ao job com permissão de escrita. Esse job cria somente um GitHub Release em rascunho, sem sobrescrever release existente. Em falha, inspecione logs e o rascunho antes de repetir. Artefatos de CI expiram após 14 dias; os assets da release são separados.
 
 ## 3. Verificação e instalação
 
