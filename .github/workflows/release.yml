@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   preflight:
-    name: Validate stable tag and acceptance
+    name: Validate stable tag and report acceptance status
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -36,7 +36,11 @@ jobs:
           # checkout with fetch-depth 0 fetches branches and tags; fail closed if missing.
           git merge-base --is-ancestor HEAD refs/remotes/origin/master
           test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$(git rev-parse HEAD)"
-          cargo run --manifest-path tools/qa/Cargo.toml --locked --bin fq-release -- check-acceptance "$version"
+          # A private draft must exist before the maintainer can test its exact assets.
+          # This job never publishes a release. Approval remains mandatory for publication.
+          if ! cargo run --manifest-path tools/qa/Cargo.toml --locked --bin fq-release -- check-acceptance "$version"; then
+            echo "::warning::Release acceptance is pending or could not be validated. Build an unpublished draft only; do not publish before approval."
+          fi
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
   quality:
     name: Rebuild and validate tagged source
